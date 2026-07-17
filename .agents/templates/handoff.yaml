@@ -1,0 +1,18 @@
+work_item_id: ""
+from_role: ""
+to_role: ""
+status: complete # complete | changes_requested | blocked
+revision: ""
+artifact_id: "" # immutable digest/identifier when an artifact exists
+summary: ""
+artifacts_changed: []
+evidence:
+  commands_or_checks: []
+  results: []
+findings: []
+assumptions: []
+risks: []
+blocking_questions: []
+recommended_next_state: ""
+gate_rework_cycle: 0
+timestamp: ""

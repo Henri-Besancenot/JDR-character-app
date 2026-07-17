@@ -1,0 +1,21 @@
+workflow: application-delivery
+state: release_ready
+active_sprint: sprint-001
+active_work_items:
+  STORY-001-013:
+    state: release_ready
+    owner: manager
+    revision: working-tree-2026-07-17
+    artifact_id: 0DEA2A1906B7FE0CDACF765D3B0DA17593DBA1007CDF078FCEBF774040DF5CC1
+    blocked_gate: null
+    return_state: null
+    requested_decision: null
+    rework_cycles:
+      specification: 0
+      architecture: 0
+      review: 2
+      verification: 2
+      product_acceptance: 2
+      release_ready: 0
+blocked_items: []
+last_updated: 2026-07-17

@@ -1,0 +1,35 @@
+id: STORY-000
+title: ""
+status: draft
+priority: ""
+owner: ""
+product_objective: ""
+user_story: "As a ..., I want ..., so that ..."
+scope:
+  included: []
+  excluded: []
+acceptance_criteria:
+  - id: STORY-000/AC-1
+    given: ""
+    when: ""
+    then: ""
+nonfunctional_requirements: []
+dependencies: []
+risks: []
+assumptions: []
+open_questions: []
+required_specialists: []
+rework_cycles:
+  specification: 0
+  architecture: 0
+  review: 0
+  verification: 0
+  product_acceptance: 0
+  release_ready: 0
+definition_of_ready:
+  value_and_scope_clear: false
+  criteria_testable: false
+  dependencies_recorded: false
+  ux_states_defined_if_needed: false
+  invalidating_questions_resolved: false
+  fits_one_iteration: false

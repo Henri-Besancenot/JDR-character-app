@@ -1,0 +1,27 @@
+id: DEFECT-000
+title: ""
+status: new # new | triaged | assigned | in_progress | ready_for_retest | verified | closed | reopened | deferred
+severity: S2-major # S0-blocker | S1-critical | S2-major | S3-minor | S4-cosmetic
+priority: ""
+owner: ""
+affected_work_item: STORY-000
+affected_criteria: [STORY-000/AC-1]
+found_in_revision: ""
+found_in_artifact_id: ""
+environment: ""
+expected: ""
+actual: ""
+reproduction_steps: []
+evidence: []
+regression_scope: []
+fix_revision: ""
+retest:
+  owner: ""
+  status: pending
+  evidence: []
+risk_acceptance:
+  accepted: false
+  accountable_human: ""
+  rationale: ""
+  mitigation: ""
+  review_or_expiry_date: ""

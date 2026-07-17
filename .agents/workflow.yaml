@@ -1,0 +1,158 @@
+version: 1
+name: application-delivery
+
+defaults:
+  max_rework_cycles_per_gate: 3
+  exact_revision_approval: true
+  independent_review: true
+  evidence_required: true
+
+states:
+  awaiting_application_description:
+    owner: human
+    purpose: Provide the initial application description.
+    transitions:
+      description_received: intake
+
+  intake:
+    owner: product_manager
+    outputs: [product_brief, initial_backlog, assumptions, questions]
+    transitions:
+      complete: specification
+      material_decision_needed: awaiting_input
+
+  specification:
+    owner: specifier
+    outputs: [ready_stories, acceptance_criteria, nonfunctional_requirements]
+    gates: [definition_of_ready, qa_criteria_review]
+    transitions:
+      approved: architecture
+      product_ambiguity: intake
+      material_decision_needed: awaiting_input
+      rework_limit_reached: escalation
+
+  architecture:
+    owner: architect
+    outputs: [architecture_summary, interface_contracts, adrs, risk_register]
+    transitions:
+      approved: planning
+      requirement_conflict: specification
+      material_decision_needed: awaiting_input
+      rework_limit_reached: escalation
+
+  planning:
+    owner: scrum_master
+    outputs: [sprint_goal, vertical_slices, dependency_graph, assignments]
+    rules: [start_with_walking_skeleton, serialize_overlapping_file_ownership]
+    transitions:
+      ready: implementation
+
+  implementation:
+    owner: developer
+    parallelism: dependency_graph
+    outputs: [focused_changes, developer_tests, handoff]
+    transitions:
+      complete: review
+      design_issue: architecture
+      requirement_issue: specification
+      blocked: escalation
+
+  review:
+    owner: code_reviewer
+    gates: [reviewer_is_not_author, revision_matches_handoff]
+    outputs: [review_report, review_decision]
+    transitions:
+      approved: verification
+      changes_requested: implementation
+      rework_limit_reached: escalation
+
+  verification:
+    owner: qa_lead
+    participants: [test_engineer, required_specialists]
+    always_consider: [format, lint, static_analysis, unit, integration, build, secrets, dependencies]
+    risk_triggered: [end_to_end, migration, accessibility, security, performance]
+    outputs: [traceability, test_report, specialist_reports, immutable_artifact_id, release_recommendation]
+    gates:
+      - every_required_specialist_approved_exact_revision_and_artifact
+    transitions:
+      passed: product_acceptance
+      failed: implementation
+      rework_limit_reached: escalation
+      critical_security_or_data_risk: escalation
+
+  product_acceptance:
+    owner: product_manager
+    gates: [acceptance_criteria_pass, user_value_demonstrated]
+    transitions:
+      accepted: release_ready
+      behavior_mismatch: specification
+      implementation_defect: implementation
+      rework_limit_reached: escalation
+
+  release_ready:
+    owner: release_manager
+    participants: [architect]
+    gates: [definition_of_done, exact_revision_verified, immutable_artifact_verified, engineering_approval, rollback_ready, observability_ready]
+    transitions:
+      approved: release
+      corrective_work: implementation
+      risk_acceptance_needed: awaiting_input
+      rework_limit_reached: escalation
+
+  release:
+    owner: release_manager
+    outputs: [deployment_record, smoke_test_report]
+    transitions:
+      passed: observe
+      failed: rollback
+
+  observe:
+    owner: release_manager
+    outputs: [observation_report]
+    transitions:
+      stable: retrospective
+      regression: rollback
+
+  retrospective:
+    owner: scrum_master
+    outputs: [sprint_outcome, lessons, improvement_actions, backlog_candidates]
+    transitions:
+      recorded: done
+
+  rollback:
+    owner: release_manager
+    outputs: [rollback_record, incident_summary]
+    transitions:
+      restored: planning
+      not_restored: escalation
+
+  escalation:
+    owner: scrum_master
+    outputs: [evidence, attempts, options, recommendation]
+    transitions:
+      direction_received: planning
+      risk_rejected: stopped
+
+  awaiting_input:
+    owner: human
+    required_context: [return_state, work_item_id, blocked_gate, requested_decision]
+    transitions:
+      input_received: $return_state
+
+  done:
+    terminal: true
+  stopped:
+    terminal: true
+
+immediate_escalation:
+  - possible_data_loss
+  - destructive_change_without_authorization
+  - unresolved_critical_vulnerability
+  - credentials_or_external_authority_required
+  - conflicting_requirements_that_change_scope
+
+rework_accounting:
+  scope: per_work_item_per_gate
+  increment_on_every_failed_gate: true
+  reset_only_after_gate_passes: true
+  on_limit: escalation
