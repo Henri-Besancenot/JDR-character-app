@@ -15,6 +15,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import fr.pathfinder.companion.model.*
 import fr.pathfinder.companion.rules.PathfinderRulesEngine
@@ -147,7 +149,7 @@ fun SpellsAbilitiesScreen(viewModel: AppViewModel, padding: PaddingValues) {
         item { SectionCard("Magie") { Text("Niveau de lanceur : ${character.derived.casterLevel ?: "—"}"); Text("DD = ${(character.derived.spellDc ?: 10)} + niveau du sort"); (0..9).forEach { level -> val max = rules.firstOrNull { it.id == character.classId }?.effects?.get("slots.$level")?.toIntOrNull() ?: 0; if (max > 0) Counter("Emplacements niveau $level utilisés", character.spellSlotsUsed[level] ?: 0, { viewModel.useSpellSlot(level, -1) }, { viewModel.useSpellSlot(level, 1) }, "/ $max") } } }
         item { Text("Sorts", style = MaterialTheme.typography.titleMedium) }
         val characterClassRule = rules.firstOrNull { it.id == character.classId }
-        val availableSpellIds = PathfinderRulesEngine.availableSpellIds(rules, characterClassRule)
+        val availableSpellIds = PathfinderRulesEngine.availableSpellIds(rules, characterClassRule, character)
         items(rules.filter { it.id in availableSpellIds }) { rule ->
             val known = rule.id in character.knownSpellIds
             val prepared = rule.id in character.preparedSpellIds
@@ -167,8 +169,76 @@ fun RulesBrowserScreen(viewModel: AppViewModel, padding: PaddingValues) {
         item { OutlinedTextField(query, { query = it }, leadingIcon = { Icon(Icons.Default.Search, null) }, label = { Text("Rechercher hors ligne") }, modifier = Modifier.fillMaxWidth()) }
         item { Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { FilterChip(category == null, { category = null }, { Text("Tout") }); RuleCategory.entries.forEach { type -> FilterChip(category == type, { category = type }, { Text(type.french()) }) } } }
         item { Text("${filtered.size} règle(s) • disponibles hors connexion") }
-        items(filtered, key = { it.id }) { rule -> SectionCard(rule.name) { Text(rule.category.french()); Text(rule.description); if (rule.prerequisites.isNotEmpty()) Text("Prérequis : ${rule.prerequisites.joinToString { it.explanation.ifBlank { "${it.key} ${it.operator} ${it.value}" } }}"); if (rule.effects.isNotEmpty()) Text("Effets : ${rule.effects.entries.joinToString { "${it.key}=${it.value}" }}"); rule.relatedRuleIds.mapNotNull { id -> rules.firstOrNull { it.id == id } }.forEach { related -> TextButton(onClick = { query = related.name; category = related.category }) { Text("Règle liée : ${related.name}") } }; RuleSourceButton(rule) } }
+        items(filtered, key = { it.id }) { rule ->
+            SectionCard(rule.name, Modifier.heightIn(max = 240.dp)) {
+                Text(rule.category.french(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(rule.description, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (rule.prerequisites.isNotEmpty()) Text("${rule.prerequisites.size} prérequis/condition(s)", maxLines = 1)
+                if (rule.effects.isNotEmpty()) Text("${rule.effects.size} information(s) structurée(s)", maxLines = 1)
+                RuleSourceButton(rule)
+            }
+        }
     }
+}
+
+@Composable
+fun RuleDetailScreen(viewModel: AppViewModel, ruleId: String, padding: PaddingValues) {
+    val rules by viewModel.rules.collectAsState()
+    val rule = rules.firstOrNull { it.id == ruleId }
+    val navigate = LocalRuleNavigator.current
+    val uri = LocalUriHandler.current
+    if (rule == null) return ScreenList(padding) { item { EmptyState("Règle introuvable", "Cette fiche n'existe pas dans le pack actif.") } }
+    ScreenList(padding) {
+        item {
+            Text(rule.name, style = MaterialTheme.typography.headlineMedium)
+            Text(rule.category.french(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+        item { SectionCard("Description") { Text(rule.description) } }
+        if (rule.prerequisites.isNotEmpty()) item {
+            SectionCard("Conditions et prérequis") {
+                rule.prerequisites.forEach { prerequisite ->
+                    val manual = prerequisite.type == "manual_review"
+                    Text(if (manual) "À vérifier — ${prerequisite.explanation.ifBlank { prerequisite.value }}" else prerequisite.explanation.ifBlank { "${prerequisite.key} ${prerequisite.operator} ${prerequisite.value}" }, color = if (manual) MaterialTheme.colorScheme.error else LocalContentColor.current)
+                }
+            }
+        }
+        if (rule.effects.isNotEmpty()) item {
+            SectionCard("Informations structurées") {
+                rule.effects.toSortedMap().forEach { (key, value) -> Text("${effectLabel(key)} : $value") }
+            }
+        }
+        val related = rule.relatedRuleIds.mapNotNull { id -> rules.firstOrNull { it.id == id } }
+        if (related.isNotEmpty()) item {
+            SectionCard("Règles liées") {
+                related.forEach { relatedRule -> TextButton(onClick = { navigate(relatedRule.id) }) { Text(relatedRule.name) } }
+            }
+        }
+        item {
+            SectionCard("Référence Pathfinder-Fr") {
+                Text("Consultez la page d'origine pour vérifier la formulation officielle, les exceptions et le contexte complet.")
+                OutlinedButton(onClick = { runCatching { uri.openUri(rule.source.url) } }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.OpenInNew, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Ouvrir ${rule.source.name}")
+                }
+                Text(rule.source.url, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+private fun effectLabel(key: String): String = when {
+    key == "ability" -> "Caractéristique associée"
+    key == "trainedOnly" -> "Formation nécessaire"
+    key == "school" -> "École"
+    key == "duration" -> "Durée"
+    key == "classSkills" -> "Compétences de classe"
+    key == "hitDie" -> "Dé de vie"
+    key == "skillPoints" -> "Points de compétence par niveau"
+    key == "bab" -> "Progression du BBA"
+    key.startsWith("class.") && key.endsWith(".level") -> "Niveau de sort (${key.removePrefix("class.").removeSuffix(".level")})"
+    key.startsWith("skill.") && key.endsWith(".racialBonus") -> "Bonus racial de compétence"
+    else -> key.replace('.', ' ').replaceFirstChar { it.uppercase() }
 }
 
 @Composable

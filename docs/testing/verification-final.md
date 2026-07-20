@@ -5,7 +5,7 @@ Date: 2026-07-17
 ## Verified artifact
 
 - Artifact: `artifacts/pathfinder-companion-debug.apk`
-- SHA-256: `0DEA2A1906B7FE0CDACF765D3B0DA17593DBA1007CDF078FCEBF774040DF5CC1`
+- SHA-256: `0DD89906C986F613B1FD552741DB0785C0E2773A8972363FBB3ECD5E37F02795`
 - Build type: Android debug APK
 
 ## Automated gate
@@ -18,7 +18,7 @@ gradle testDebugUnitTest :rules-importer:test lintDebug assembleDebug compileRel
 
 Results:
 
-- Android rules, import-contract, and serialization tests: 19/19 passed.
+- Android rules, recommendation, creation-requirements, HP, import-contract, and serialization tests: 24/24 passed.
 - Pathfinder-Fr importer tests: 4/4 passed.
 - Android lint: passed (warnings only for available dependency/SDK updates and deprecated directional icon aliases).
 - Debug APK assembly: passed.
@@ -28,6 +28,8 @@ Results:
 ## Review cycle
 
 Independent product, engineering, and QA reviews were run. Their first/second-pass blockers drove the following fixes: immutable pack identity and pinning, semantic import validation, multi-pack backups, background parsing, persisted creation drafts, rule-driven level-up validation, event-specific combat reminders, explicit effect duration handling, source links, rename/note deletion/empty states, and structured Pathfinder-Fr page-family parsing.
+
+The creation workflow was subsequently revised and reverified: mandatory ability rolling comes first; explainable class recommendations use primary and secondary abilities; class-aware race recommendations distinguish reinforcement, weakness mitigation, trade-offs, and manual review; the level-one hit-die roll is stored and used in HP; skills use structured class-skill metadata; and exact feat, spell, and grouped class/race/archetype choices are derived and validated from structured rule metadata.
 
 ## Residual manual verification
 

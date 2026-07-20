@@ -84,6 +84,11 @@ groupings; the authoritative acceptance identifiers are the composite story crit
 | STORY-013/AC-4 | JSON-002..008 and INT-TRANSFER-ROLLBACK-001 | Not run |
 | STORY-013/AC-5 | INT-TRANSFER-COLLISION-001 consequence/confirmation/non-destructive option | Not run |
 | STORY-013/AC-6 | E2E-BACKUP-001 absent-original full-state restore | Not run |
+| STORY-014/AC-1 | IMPORT-014-001 feat extraction/prerequisite/manual-review corpus audit | Passed: automated + corpus audit |
+| STORY-014/AC-2 | IMPORT-014-002 spell class/level extraction and UNIT-MAGIC-014 gating | Passed: automated + corpus audit |
+| STORY-014/AC-3 | IMPORT-014-003 skill metadata and UNIT-SKILL-014 class/race effects | Passed: automated + corpus audit |
+| STORY-014/AC-4 | REVIEW-UI-014 internal detail/source ordering and debug assembly | Passed in code review; manual device visual check pending |
+| STORY-014/AC-5 | IMPORT-URL-014 exact scope, redirect, depth and page bounds | Passed: automated |
 
 ## Core capability coverage
 
@@ -200,3 +205,28 @@ schemas, dependencies, criteria, or golden oracle invalidates the affected rows 
 
 This evidence does not satisfy Compose UI, Room instrumentation, process-death, offline-device,
 accessibility, lint, release-signing, or end-to-end gates. Those rows remain pending.
+
+## STORY-014 execution evidence — 2026-07-20
+
+- Verification report: `docs/testing/verification-story-014.md`
+- Official source snapshot: `344fc2f1ade4ee9ee84ae5642d6451702564b1fd`
+- Rule pack: 4,131 records; SHA-256 `DC128E68F40F33ED9E8635FD61E84C7D0BEFAA515F71CD20A43E7FC7D8E8B643`
+- Debug APK: `artifacts/pathfinder-companion-complete-debug.apk`; SHA-256 `9A2F6279ABC7E503FE75D037EBAA569357CC9B714E09679A4E8307D7DC2A749F`
+- Automated result: importer 12/12 and app 28/28 tests passed; debug APK assembled; embedded pack hash matches the validated asset.
+
+## STORY-015 execution evidence — 2026-07-20
+
+- Verification report: `docs/testing/verification-story-015.md`
+- Rule pack: 4,340 records; 38 playable classes (11 base, 11 additional, 10 hybrid, 6 occult); SHA-256 `8796E6846E4AD4875C99967493E8E98F173900DA2702E078F6D26EDA833A341F`
+- Debug APK: `artifacts/pathfinder-companion-class-flow-debug.apk`; SHA-256 `1F1B1DC2AF504EDA8AD07B508F23BB6094BEA6D9A13CCCF19025495BAF893A16`
+- Automated result: importer 12/12 and app 29/29 tests passed; debug APK assembled; embedded pack hash matches the validated asset.
+- Independent result: code review APPROVED; QA PASS for STORY-015/AC-1 through AC-5.
+
+## STORY-016 execution evidence — 2026-07-20
+
+- Verification report: `docs/testing/verification-story-016.md`
+- Debug APK: `artifacts/pathfinder-companion-pack-migration-debug.apk`; SHA-256 `C0BB028E78075469E31A4AD3BCAD0438B041A382AF6F0F8293C2BF9C1EA76AE5`
+- Automated result: app 33/33 tests passed and debug APK assembled.
+- Migration result: older official digest and starter activate the new bundled pack; custom IDs remain active; malformed persisted identities safely fall back and are repaired.
+- Corpus result: 4,340 rules and 38 playable classes with `classGroup`; embedded asset SHA-256 matches the validated source asset.
+- Independent result: code review APPROVED; QA PASS for STORY-016/AC-1 through AC-4.

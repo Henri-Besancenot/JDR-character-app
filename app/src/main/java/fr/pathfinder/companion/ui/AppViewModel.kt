@@ -10,6 +10,13 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 
+internal fun resolvedClassSkillIds(classRule: RuleRecord?, archetypeRule: RuleRecord?): Set<String> {
+    fun RuleRecord?.skillIds(key: String) = this?.effects?.get(key).orEmpty()
+        .split(',').map(String::trim).filter(String::isNotEmpty).toSet()
+    return (classRule.skillIds("classSkills") + archetypeRule.skillIds("classSkillAdds")) -
+        archetypeRule.skillIds("classSkillRemoves")
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppViewModel(private val repository: PathfinderRepository) : ViewModel() {
     val characters = repository.characters.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -35,21 +42,48 @@ class AppViewModel(private val repository: PathfinderRepository) : ViewModel() {
     fun selectCharacter(id: String) { selectedId.value = id }
     fun clearMessage() { message.value = null }
 
-    fun createCharacter(name: String, raceId: String, classId: String, archetypeId: String?, scores: Map<Ability, Int>, skillIds: List<String>, featIds: List<String>, spellIds: List<String>, equipment: List<RuleRecord>, onCreated: (String) -> Unit) = viewModelScope.launch {
-        if (name.isBlank() || raceId.isBlank() || classId.isBlank()) {
-            message.value = "Le nom, la race et la classe sont obligatoires."
+    fun createCharacter(name: String, raceId: String, classId: String, archetypeId: String?, scores: Map<Ability, Int>, abilityScoresRolled: Boolean, skillIds: List<String>, featIds: List<String>, spellIds: List<String>, otherChoiceIds: List<String>, equipment: List<RuleRecord>, firstHitDieRoll: Int, onCreated: (String) -> Unit) = viewModelScope.launch {
+        if (name.isBlank() || raceId.isBlank() || classId.isBlank() || !abilityScoresRolled) {
+            message.value = "Le nom, la race, la classe et le lancer des caractéristiques sont obligatoires."
             return@launch
         }
+        val hitDie = activeRules.value.firstOrNull { it.id == classId && it.category == RuleCategory.CLASS }
+            ?.effects?.get("hitDie")?.toIntOrNull()?.coerceAtLeast(1) ?: 8
+        val classRule = activeRules.value.firstOrNull { it.id == classId && it.category == RuleCategory.CLASS }
+        val archetypeRule = archetypeId?.let { id -> activeRules.value.firstOrNull { it.id == id && it.category == RuleCategory.ARCHETYPE && it.effects["classId"] == classId } }
+        val classSkillIds = resolvedClassSkillIds(classRule, archetypeRule)
+        if (firstHitDieRoll !in 1..hitDie) {
+            message.value = "Le dé de vie initial doit être compris entre 1 et $hitDie."
+            return@launch
+        }
+        val selectionSheet = CharacterSheet(
+            name = name.trim(), raceId = raceId, classId = classId, archetypeId = archetypeId,
+            abilityScores = Ability.entries.map { AbilityScore(it, scores[it] ?: 10) }, featIds = featIds,
+        )
+        val creationErrors = PathfinderRulesEngine.validateCreationSelections(selectionSheet, activeRules.value, featIds, spellIds, otherChoiceIds)
+        if (creationErrors.isNotEmpty()) {
+            message.value = creationErrors.joinToString(" ")
+            return@launch
+        }
+        val creationRequirements = PathfinderRulesEngine.creationRequirements(selectionSheet, activeRules.value)
+        val otherResources = otherChoiceIds.mapNotNull { id -> activeRules.value.firstOrNull { it.id == id }?.let { rule ->
+            val sourceId = creationRequirements.otherChoiceGroups.firstOrNull { id in it.eligibleRuleIds }?.sourceRuleId
+            AbilityResource("creation-${rule.id}", rule.name, sourceRuleId = rule.id, reminder = rule.description) to sourceId
+        } }
+        val raceChoiceResources = otherResources.filter { (_, sourceId) -> sourceId == raceId }.map { it.first }
+        val classChoiceResources = otherResources.filterNot { (_, sourceId) -> sourceId == raceId }.map { it.first }
         val items = equipment.map { rule -> Item(ruleId = rule.id, name = rule.name, weight = rule.effects["weight"]?.toDoubleOrNull() ?: 0.0, valueGp = rule.effects["priceGp"]?.toDoubleOrNull() ?: 0.0, consumable = rule.effects["consumable"] == "true") }
         val pack = activeRulePack.value
         val draft = CharacterSheet(
             name = name.trim(), raceId = raceId, classId = classId, archetypeId = archetypeId, rulePackId = pack.packId, rulePackVersion = pack.packVersion, rulePackSha256 = pack.contentSha256,
             abilityScores = Ability.entries.map { AbilityScore(it, scores[it] ?: 10) },
-            skillRanks = skillIds.map { SkillRank(it, ranks = 1, classSkill = true) }, featIds = featIds, knownSpellIds = spellIds,
+            firstHitDieRoll = firstHitDieRoll,
+            skillRanks = skillIds.map { SkillRank(it, ranks = 1, classSkill = it in classSkillIds) }, featIds = featIds, knownSpellIds = spellIds,
             inventory = items,
             weapons = equipment.zip(items).filter { it.first.category == RuleCategory.WEAPON }.map { (rule, item) -> Weapon(item, rule.effects["damage"] ?: "—") },
             armor = equipment.zip(items).filter { it.first.category == RuleCategory.ARMOR }.map { (rule, item) -> Armor(item, rule.effects["armorBonus"]?.toIntOrNull() ?: 0, rule.effects["maxDex"]?.toIntOrNull()) },
-            classAbilities = if (classId == "class-alchemist") listOf(AbilityResource("mutagen", "Mutagène", maximumUses = 1, reminder = "Pensez à boire votre mutagène si le combat le justifie.")) else emptyList(),
+            classAbilities = ((if (classId == "class-alchemist") listOf(AbilityResource("mutagen", "Mutagène", maximumUses = 1, reminder = "Pensez à boire votre mutagène si le combat le justifie.")) else emptyList()) + classChoiceResources).distinctBy { it.id },
+            racialAbilities = raceChoiceResources.distinctBy { it.id },
         )
         repository.saveCharacter(draft)
         repository.clearCreationDraft()

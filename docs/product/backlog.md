@@ -8,8 +8,8 @@ reflects delivery order and dependency, not implementation estimates.
 | 1 | STORY-001 | Import a cited local rules database | P0 | — | Yes |
 | 2 | STORY-002 | Browse and search rules offline | P0 | STORY-001 | Yes |
 | 3 | STORY-003 | Manage multiple local characters | P0 | — | Yes |
-| 4 | STORY-004 | Create character identity, race, class, and abilities | P0 | STORY-001, STORY-003 | Yes |
-| 5 | STORY-005 | Complete rule-valid skills and feat choices | P0 | STORY-004 | Yes |
+| 4 | STORY-004 | Roll abilities and choose an explainable class/race fit | P0 | STORY-001, STORY-003 | Yes |
+| 5 | STORY-005 | Complete first HP, skills, feats, and dependent choices | P0 | STORY-004 | Yes |
 | 6 | STORY-006 | Complete spells, equipment, and derived values | P0 | STORY-004, STORY-005 | Yes |
 | 7 | STORY-007 | Use the character dashboard | P0 | STORY-006 | Yes |
 | 8 | STORY-008 | Complete a guided level-up | P0 | STORY-006 | Yes |
@@ -27,6 +27,10 @@ reflects delivery order and dependency, not implementation estimates.
 - Invalid or incompatible imported JSON does not overwrite the last usable local data.
 - Persisted character changes survive process termination and app restart.
 - Calculations and eligibility checks use persisted character state plus imported rules.
+- Creation follows the authoritative order in `creation-flow.md`; a later step cannot
+  silently run from stale class, race, ability, or prerequisite state.
+- Class/race rankings are advisory, reproducible from visible inputs, and never hide
+  another rules-valid option.
 
 ## Deferred backlog candidates
 
@@ -41,4 +45,3 @@ reflects delivery order and dependency, not implementation estimates.
 - Content licensing/redistribution and attribution requirements must be resolved before distributing scraped data.
 - Pathfinder edition/content boundary, score-generation methods, HP methods, Android SDK, and UI language require product decisions.
 - QA must review each story's criteria before it is marked Ready under the repository workflow.
-

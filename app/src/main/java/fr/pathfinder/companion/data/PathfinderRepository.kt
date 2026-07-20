@@ -17,11 +17,16 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class PathfinderRepository(private val database: PathfinderDatabase) {
+class PathfinderRepository(
+    private val database: PathfinderDatabase,
+    private val bundledRulePack: RulePackEnvelope = starterPack,
+) {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = false; encodeDefaults = true }
 
     val characters: Flow<List<CharacterSheet>> = database.characterDao().observeAll().map { rows -> rows.mapNotNull(::decodeCharacter) }
-    val activeRulePack: Flow<RulePackRef> = database.settingDao().observeValue(ACTIVE_PACK_KEY).map { it?.let(::parsePackKey) ?: starterPack.ref() }.distinctUntilChanged()
+    val activeRulePack: Flow<RulePackRef> = database.settingDao().observeValue(ACTIVE_PACK_KEY)
+        .map { parsePersistedPackRef(it) ?: bundledRulePack.ref() }
+        .distinctUntilChanged()
     val activeRulePackId: Flow<String> = activeRulePack.map { it.packId }.distinctUntilChanged()
     val creationDraft: Flow<CharacterCreationDraft?> = database.settingDao().observeValue(CREATION_DRAFT_KEY)
         .map { value -> value?.let { runCatching { json.decodeFromString<CharacterCreationDraft>(it) }.getOrNull() } }
@@ -32,9 +37,13 @@ class PathfinderRepository(private val database: PathfinderDatabase) {
         database.ruleDao().observePack(ref.storageKey).map { rows -> rows.mapNotNull(::decodeRule) }
 
     suspend fun initialize() {
-        val starter = starterPack
-        if (database.ruleDao().count(starter.ref().storageKey) == 0) importRules(starter)
-        if (database.settingDao().observeValue(ACTIVE_PACK_KEY).first() == null) database.settingDao().put(SettingEntity(ACTIVE_PACK_KEY, starter.ref().storageKey))
+        val bundledRef = bundledRulePack.ref()
+        if (database.ruleDao().count(bundledRef.storageKey) == 0) importRules(bundledRulePack)
+        val current = database.settingDao().observeValue(ACTIVE_PACK_KEY).first()
+        val currentRef = parsePersistedPackRef(current)
+        if (shouldActivateBundledPack(currentRef, bundledRef)) {
+            database.settingDao().put(SettingEntity(ACTIVE_PACK_KEY, bundledRef.storageKey))
+        }
     }
 
     suspend fun getCharacter(id: String): CharacterSheet? = database.characterDao().get(id)?.let(::decodeCharacter)
@@ -182,9 +191,17 @@ class PathfinderRepository(private val database: PathfinderDatabase) {
             val digest = RulePackContracts.digest(StarterRules.all, contractJson)
             RulePackEnvelope("pathfinder_rule_pack", packId = STARTER_PACK, packVersion = 1, generatedAt = 0, rules = StarterRules.all, contentSha256 = digest)
         }
-        fun create(context: Context): PathfinderRepository = PathfinderRepository(
-            Room.databaseBuilder(context, PathfinderDatabase::class.java, "pathfinder-companion.db").build()
-        )
+        fun create(context: Context): PathfinderRepository {
+            val bundled = runCatching {
+                context.assets.open("pathfinder-fr-complete.json").bufferedReader().use { reader ->
+                    contractJson.decodeFromString<RulePackEnvelope>(reader.readText()).also { RulePackContracts.validatePack(it, contractJson) }
+                }
+            }.getOrElse { starterPack }
+            return PathfinderRepository(
+                Room.databaseBuilder(context, PathfinderDatabase::class.java, "pathfinder-companion.db").build(),
+                bundled,
+            )
+        }
     }
 
     private sealed interface ImportPayload {
@@ -192,6 +209,12 @@ class PathfinderRepository(private val database: PathfinderDatabase) {
         data class RulePack(val pack: RulePackEnvelope) : ImportPayload
     }
 }
+
+internal fun shouldActivateBundledPack(current: RulePackRef?, bundled: RulePackRef): Boolean =
+    current != bundled && (current == null || current.packId == PathfinderRepository.STARTER_PACK || current.packId == bundled.packId)
+
+internal fun parsePersistedPackRef(value: String?): RulePackRef? =
+    value?.let { runCatching { parsePackKey(it) }.getOrNull() }
 
 private fun parsePackKey(value: String): RulePackRef {
     val at = value.lastIndexOf('@')
@@ -218,14 +241,14 @@ private fun source(path: String) = RuleSource(url = "https://www.pathfinder-fr.o
 
 object StarterRules {
     val all: List<RuleRecord> = listOf(
-        RuleRecord("race-human", RuleCategory.RACE, "Humain", "Race polyvalente : un don supplémentaire au niveau 1 et des compétences adaptables.", effects = mapOf("speed" to "9"), source = source("Pathfinder-RPG.Humains.ashx")),
+        RuleRecord("race-human", RuleCategory.RACE, "Humain", "Race polyvalente : un don supplémentaire au niveau 1 et des compétences adaptables.", effects = mapOf("speed" to "9", "fit.flexibleAbilityBonus" to "2", "creation.bonusFeatChoices" to "1"), source = source("Pathfinder-RPG.Humains.ashx")),
         RuleRecord("race-elf", RuleCategory.RACE, "Elfe", "Peuple agile doté d'une affinité avec la magie.", effects = mapOf("ability.DEXTERITY" to "2", "ability.INTELLIGENCE" to "2", "ability.CONSTITUTION" to "-2", "speed" to "9"), source = source("Pathfinder-RPG.Elfes.ashx")),
         RuleRecord("race-dwarf", RuleCategory.RACE, "Nain", "Peuple robuste résistant au poison et à la magie.", effects = mapOf("ability.CONSTITUTION" to "2", "ability.WISDOM" to "2", "ability.CHARISMA" to "-2", "speed" to "6"), source = source("Pathfinder-RPG.Nains.ashx")),
 
-        RuleRecord("class-fighter", RuleCategory.CLASS, "Guerrier", "Combattant martial maîtrisant armes, armures et dons de combat.", effects = mapOf("hitDie" to "10", "skillPoints" to "2", "bab" to "full", "goodSaves" to "fortitude"), source = source("Pathfinder-RPG.guerrier.ashx")),
-        RuleRecord("class-wizard", RuleCategory.CLASS, "Magicien", "Lanceur de sorts profanes préparés fondés sur l'Intelligence.", effects = mapOf("hitDie" to "6", "skillPoints" to "2", "bab" to "half", "goodSaves" to "will", "spellcasting" to "arcane_int", "spellLevelKey" to "wizardLevel", "slots.0" to "3", "slots.1" to "1"), source = source("Pathfinder-RPG.magicien.ashx")),
-        RuleRecord("class-cleric", RuleCategory.CLASS, "Prêtre", "Lanceur de sorts divins préparés et serviteur d'une divinité.", effects = mapOf("hitDie" to "8", "skillPoints" to "2", "bab" to "three_quarter", "goodSaves" to "fortitude,will", "spellcasting" to "divine_wis", "spellLevelKey" to "clericLevel", "slots.0" to "3", "slots.1" to "1"), source = source("Pathfinder-RPG.prêtre.ashx")),
-        RuleRecord("class-alchemist", RuleCategory.CLASS, "Alchimiste", "Expert des extraits, bombes et mutagènes.", effects = mapOf("hitDie" to "8", "skillPoints" to "4", "bab" to "three_quarter", "goodSaves" to "fortitude,reflex", "spellcasting" to "arcane_int", "spellLevelKey" to "alchemistLevel", "slots.0" to "0", "slots.1" to "1"), source = source("Pathfinder-RPG.alchimiste.ashx")),
+        RuleRecord("class-fighter", RuleCategory.CLASS, "Guerrier", "Combattant martial maîtrisant armes, armures et dons de combat.", effects = mapOf("hitDie" to "10", "skillPoints" to "2", "bab" to "full", "goodSaves" to "fortitude", "fit.primaryAbilities" to "STRENGTH", "fit.secondaryAbilities" to "CONSTITUTION,DEXTERITY", "classSkills" to "skill-climb,skill-intimidate"), source = source("Pathfinder-RPG.guerrier.ashx")),
+        RuleRecord("class-wizard", RuleCategory.CLASS, "Magicien", "Lanceur de sorts profanes préparés fondés sur l'Intelligence.", effects = mapOf("hitDie" to "6", "skillPoints" to "2", "bab" to "half", "goodSaves" to "will", "spellcasting" to "arcane_int", "spellLevelKey" to "wizardLevel", "slots.0" to "3", "slots.1" to "1", "fit.primaryAbilities" to "INTELLIGENCE", "fit.secondaryAbilities" to "DEXTERITY,CONSTITUTION", "classSkills" to "skill-spellcraft,skill-knowledge-arcana", "creation.spellChoices" to "2"), source = source("Pathfinder-RPG.magicien.ashx")),
+        RuleRecord("class-cleric", RuleCategory.CLASS, "Prêtre", "Lanceur de sorts divins préparés et serviteur d'une divinité.", effects = mapOf("hitDie" to "8", "skillPoints" to "2", "bab" to "three_quarter", "goodSaves" to "fortitude,will", "spellcasting" to "divine_wis", "spellLevelKey" to "clericLevel", "slots.0" to "3", "slots.1" to "1", "fit.primaryAbilities" to "WISDOM", "fit.secondaryAbilities" to "CONSTITUTION,STRENGTH", "classSkills" to "skill-spellcraft,skill-knowledge-religion", "creation.spellChoices" to "2"), source = source("Pathfinder-RPG.prêtre.ashx")),
+        RuleRecord("class-alchemist", RuleCategory.CLASS, "Alchimiste", "Expert des extraits, bombes et mutagènes.", effects = mapOf("hitDie" to "8", "skillPoints" to "4", "bab" to "three_quarter", "goodSaves" to "fortitude,reflex", "spellcasting" to "arcane_int", "spellLevelKey" to "alchemistLevel", "slots.0" to "0", "slots.1" to "1", "fit.primaryAbilities" to "INTELLIGENCE", "fit.secondaryAbilities" to "DEXTERITY,CONSTITUTION", "classSkills" to "skill-perception,skill-spellcraft,skill-knowledge-arcana", "creation.spellChoices" to "1"), source = source("Pathfinder-RPG.alchimiste.ashx")),
 
         RuleRecord("progress-fighter-2", RuleCategory.CLASS_PROGRESSION, "Don de combat", "Au niveau 2, le guerrier reçoit un don de combat supplémentaire.", effects = mapOf("classId" to "class-fighter", "level" to "2", "featChoices" to "1"), source = source("Pathfinder-RPG.guerrier.ashx")),
         RuleRecord("progress-wizard-2", RuleCategory.CLASS_PROGRESSION, "École de magie", "Au niveau 2, le magicien ajoute deux nouveaux sorts à son grimoire et améliore ses pouvoirs d'école.", effects = mapOf("classId" to "class-wizard", "level" to "2", "spellChoices" to "2"), source = source("Pathfinder-RPG.magicien.ashx")),
@@ -234,6 +257,10 @@ object StarterRules {
         RuleRecord("skill-perception", RuleCategory.SKILL, "Perception", "Repérer les détails, créatures et pièges. Caractéristique associée : Sagesse.", effects = mapOf("ability" to "WISDOM"), source = source("Pathfinder-RPG.Perception.ashx")),
         RuleRecord("skill-acrobatics", RuleCategory.SKILL, "Acrobaties", "Conserver l'équilibre, sauter et se déplacer avec agilité.", effects = mapOf("ability" to "DEXTERITY"), source = source("Pathfinder-RPG.Acrobaties.ashx")),
         RuleRecord("skill-spellcraft", RuleCategory.SKILL, "Art de la magie", "Identifier les sorts et objets magiques. Formation nécessaire pour certains usages.", effects = mapOf("ability" to "INTELLIGENCE", "trainedOnly" to "true"), source = source("Pathfinder-RPG.Art de la magie.ashx")),
+        RuleRecord("skill-climb", RuleCategory.SKILL, "Escalade", "Grimper sur des surfaces difficiles. Caractéristique associée : Force.", effects = mapOf("ability" to "STRENGTH"), source = source("Pathfinder-RPG.Escalade.ashx")),
+        RuleRecord("skill-intimidate", RuleCategory.SKILL, "Intimidation", "Influencer une créature par la menace. Caractéristique associée : Charisme.", effects = mapOf("ability" to "CHARISMA"), source = source("Pathfinder-RPG.Intimidation.ashx")),
+        RuleRecord("skill-knowledge-arcana", RuleCategory.SKILL, "Connaissances (mystères)", "Connaissances sur la magie et les créatures arcaniques.", effects = mapOf("ability" to "INTELLIGENCE", "trainedOnly" to "true"), source = source("Pathfinder-RPG.Connaissances.ashx")),
+        RuleRecord("skill-knowledge-religion", RuleCategory.SKILL, "Connaissances (religion)", "Connaissances sur les divinités, morts-vivants et traditions religieuses.", effects = mapOf("ability" to "INTELLIGENCE", "trainedOnly" to "true"), source = source("Pathfinder-RPG.Connaissances.ashx")),
 
         RuleRecord("feat-toughness", RuleCategory.FEAT, "Robustesse", "Le personnage gagne des points de vie supplémentaires.", effects = mapOf("hp" to "3"), source = source("Pathfinder-RPG.Robustesse.ashx")),
         RuleRecord("feat-power-attack", RuleCategory.FEAT, "Attaque en puissance", "Échange une partie du bonus d'attaque contre des dégâts supplémentaires.", prerequisites = listOf(Prerequisite("ability", "STRENGTH", ">=", "13", "Force 13")), source = source("Pathfinder-RPG.Attaque en puissance.ashx")),

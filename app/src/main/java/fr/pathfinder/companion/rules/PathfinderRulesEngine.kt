@@ -1,12 +1,46 @@
 package fr.pathfinder.companion.rules
 
 import fr.pathfinder.companion.model.*
+import java.text.Normalizer
 import kotlin.math.max
 import kotlin.random.Random
 
 object PathfinderRulesEngine {
     enum class Eligibility { ELIGIBLE, INELIGIBLE, MANUAL_REVIEW }
     enum class CombatEvent { COMBAT_START, TURN_START, TURN_END, ROUND_START }
+    enum class FitReasonType { REINFORCES, MITIGATES, TRADEOFF, MANUAL_REVIEW }
+
+    data class FitReason(
+        val type: FitReasonType,
+        val ability: Ability?,
+        val contribution: Int,
+        val explanation: String,
+    )
+
+    data class FitRecommendation(
+        val ruleId: String,
+        val ruleName: String,
+        val score: Int,
+        val reasons: List<FitReason>,
+        val requiresManualReview: Boolean = false,
+    )
+
+    data class CreationChoiceGroup(
+        val sourceRuleId: String,
+        val sourceRuleName: String,
+        val requiredCount: Int,
+        val eligibleRuleIds: Set<String>,
+    )
+
+    data class CreationRequirements(
+        val featChoices: Int,
+        val spellChoices: Int,
+        val otherChoiceCount: Int,
+        val eligibleFeatIds: Set<String>,
+        val eligibleSpellIds: Set<String>,
+        val eligibleOtherChoiceIds: Set<String>,
+        val otherChoiceGroups: List<CreationChoiceGroup>,
+    )
 
     data class LevelUpRequirements(
         val nextLevel: Int,
@@ -32,6 +66,188 @@ object PathfinderRulesEngine {
 
     fun rollAbilityScore(random: Random = Random.Default): Int =
         List(4) { random.nextInt(1, 7) }.sortedDescending().take(3).sum()
+
+    fun creationRequirements(sheet: CharacterSheet, rules: List<RuleRecord>): CreationRequirements {
+        val classRule = rules.firstOrNull { it.category == RuleCategory.CLASS && it.id == sheet.classId }
+        val selectedSources = listOfNotNull(
+            classRule,
+            rules.firstOrNull { it.category == RuleCategory.RACE && it.id == sheet.raceId },
+            sheet.archetypeId?.let { id -> rules.firstOrNull { it.category == RuleCategory.ARCHETYPE && it.id == id } },
+        )
+        val featChoices = 1 + selectedSources.sumOf { it.nonNegativeEffect("creation.bonusFeatChoices") }
+        val spellChoices = classRule?.nonNegativeEffect("creation.spellChoices") ?: 0
+        val eligibleFeatIds = rules.asSequence()
+            .filter { it.category == RuleCategory.FEAT && eligibility(it, sheet) == Eligibility.ELIGIBLE }
+            .map { it.id }.toSet()
+        val availableSpells = availableSpellIds(rules, classRule, sheet)
+        val eligibleSpellIds = rules.asSequence()
+            .filter { it.id in availableSpells && eligibility(it, sheet) == Eligibility.ELIGIBLE }
+            .map { it.id }.toSet()
+        val groups = selectedSources.mapNotNull { source ->
+            val count = source.nonNegativeEffect("creation.otherChoiceCount")
+            val declared = source.effects["creation.otherChoiceRuleIds"].csvIds()
+            if (count == 0 && declared.isEmpty()) null else CreationChoiceGroup(
+                source.id,
+                source.name,
+                count,
+                declared.filterTo(linkedSetOf()) { id -> rules.firstOrNull { it.id == id }?.let { eligibility(it, sheet) == Eligibility.ELIGIBLE } == true },
+            )
+        }
+        return CreationRequirements(
+            featChoices = featChoices,
+            spellChoices = spellChoices,
+            otherChoiceCount = groups.sumOf { it.requiredCount },
+            eligibleFeatIds = eligibleFeatIds,
+            eligibleSpellIds = eligibleSpellIds,
+            eligibleOtherChoiceIds = groups.flatMapTo(linkedSetOf()) { it.eligibleRuleIds },
+            otherChoiceGroups = groups,
+        )
+    }
+
+    fun validateCreationSelections(
+        sheet: CharacterSheet,
+        rules: List<RuleRecord>,
+        featIds: List<String>,
+        spellIds: List<String>,
+        otherChoiceIds: List<String>,
+    ): List<String> {
+        val requirements = creationRequirements(sheet, rules)
+        return buildList {
+            if (rules.none { it.category == RuleCategory.CLASS && it.id == sheet.classId }) add("Classe inconnue dans le pack actif.")
+            if (rules.none { it.category == RuleCategory.RACE && it.id == sheet.raceId }) add("Race inconnue dans le pack actif.")
+            if (sheet.archetypeId != null && rules.none {
+                    it.category == RuleCategory.ARCHETYPE && it.id == sheet.archetypeId && it.effects["classId"] == sheet.classId
+                }) add("Archétype inconnu ou incompatible avec la classe sélectionnée.")
+            validateExactSelection("don", featIds, requirements.featChoices, requirements.eligibleFeatIds, this)
+            validateExactSelection("sort", spellIds, requirements.spellChoices, requirements.eligibleSpellIds, this)
+            validateExactSelection("autre choix", otherChoiceIds, requirements.otherChoiceCount, requirements.eligibleOtherChoiceIds, this)
+            requirements.otherChoiceGroups.forEach { group ->
+                val selected = otherChoiceIds.distinct().count { it in group.eligibleRuleIds }
+                if (selected != group.requiredCount) add("${group.sourceRuleName} exige exactement ${group.requiredCount} autre(s) choix.")
+            }
+        }
+    }
+
+    private fun validateExactSelection(label: String, ids: List<String>, count: Int, eligible: Set<String>, errors: MutableList<String>) {
+        if (ids.distinct().size != ids.size) errors += "La sélection de $label contient des doublons."
+        if (ids.distinct().size != count) errors += "Sélectionnez exactement $count $label(s)."
+        ids.filterNot { it in eligible }.distinct().forEach { errors += "$label non disponible ou prérequis non satisfait : $it" }
+    }
+
+    private fun RuleRecord.nonNegativeEffect(key: String): Int = effects[key]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+    private fun String?.csvIds(): List<String> = orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+    fun rankClassRecommendations(scores: Map<Ability, Int>, rules: List<RuleRecord>): List<FitRecommendation> =
+        rules.filter { it.category == RuleCategory.CLASS }
+            .map { classRecommendation(scores, it) }
+            .sortedWith(compareByDescending<FitRecommendation> { it.score }.thenBy { it.ruleName.lowercase() }.thenBy { it.ruleId })
+
+    fun rankRaceRecommendations(scores: Map<Ability, Int>, rules: List<RuleRecord>): List<FitRecommendation> =
+        rankRaceRecommendations(scores, selectedClass = null, rules = rules)
+
+    fun rankRaceRecommendations(scores: Map<Ability, Int>, selectedClass: RuleRecord?, rules: List<RuleRecord>): List<FitRecommendation> =
+        rules.filter { it.category == RuleCategory.RACE }
+            .map { raceRecommendation(scores, it, selectedClass) }
+            .sortedWith(compareByDescending<FitRecommendation> { it.score }.thenBy { it.ruleName.lowercase() }.thenBy { it.ruleId })
+
+    fun classRecommendation(scores: Map<Ability, Int>, rule: RuleRecord): FitRecommendation {
+        val primary = parseAbilities(rule.effects["fit.primaryAbilities"]).ifEmpty { inferredPrimaryAbilities(rule) }
+        val secondary = parseAbilities(rule.effects["fit.secondaryAbilities"])
+        val inferred = rule.effects["fit.primaryAbilities"].isNullOrBlank() && primary.isNotEmpty()
+        if (primary.isEmpty() && secondary.isEmpty()) return manualRecommendation(rule, "Métadonnées de compatibilité de classe absentes : vérifiez manuellement la source importée.")
+        val reasons = buildList {
+            primary.forEach { add(classAbilityReason(it, scores[it] ?: 10, 4, "principale")) }
+            secondary.filterNot { it in primary }.forEach { add(classAbilityReason(it, scores[it] ?: 10, 2, "secondaire")) }
+            if (inferred) add(FitReason(FitReasonType.MANUAL_REVIEW, null, 0, "Caractéristique principale déduite des métadonnées de lancement de sorts ; confirmez avec la source."))
+        }
+        return FitRecommendation(rule.id, rule.name, reasons.sumOf { it.contribution }, reasons, inferred)
+    }
+
+    fun raceRecommendation(scores: Map<Ability, Int>, rule: RuleRecord, selectedClass: RuleRecord? = null): FitRecommendation {
+        val classPriorities = selectedClass?.let { classPriorityAbilities(it) }.orEmpty()
+        val bonuses = Ability.entries.mapNotNull { ability ->
+            rule.effects["ability.${ability.name}"]?.toIntOrNull()?.takeIf { it != 0 }?.let { ability to it }
+        }
+        val flexibleBonus = rule.effects["fit.flexibleAbilityBonus"]?.toIntOrNull()?.takeIf { it > 0 }
+        if (bonuses.isEmpty() && flexibleBonus == null) return manualRecommendation(rule, "Effets raciaux structurés absents : vérifiez manuellement la source importée.")
+        val reasons = bonuses.map { (ability, bonus) -> raceAbilityReason(ability, scores[ability] ?: 10, bonus, ability in classPriorities) }.toMutableList()
+        flexibleBonus?.let { bonus ->
+            val best = Ability.entries.maxWithOrNull(
+                compareBy<Ability> { flexibleScore(scores[it] ?: 10, bonus) + if (it in classPriorities) 2 else 0 }
+                    .thenByDescending { it.ordinal },
+            ) ?: Ability.STRENGTH
+            val base = scores[best] ?: 10
+            val contribution = flexibleScore(base, bonus)
+            val classContribution = if (best in classPriorities) 2 else 0
+            reasons += FitReason(
+                if (base < 12) FitReasonType.MITIGATES else FitReasonType.REINFORCES,
+                best,
+                contribution + classContribution,
+                "Bonus flexible +$bonus en ${abilityLabel(best)} : meilleur gain mécanique pour le tirage actuel (${modifier(base)} à ${modifier(base + bonus)})${if (classContribution > 0) " et priorité de ${selectedClass?.name}." else "."}",
+            )
+        }
+        if (selectedClass != null && classPriorities.isEmpty()) reasons += FitReason(
+            FitReasonType.MANUAL_REVIEW, null, 0, "Priorités de ${selectedClass.name} absentes : la relation race-classe doit être vérifiée manuellement.",
+        )
+        return FitRecommendation(rule.id, rule.name, reasons.sumOf { it.contribution }, reasons, selectedClass != null && classPriorities.isEmpty())
+    }
+
+    private fun parseAbilities(value: String?): List<Ability> = value.orEmpty().split(',').mapNotNull { token ->
+        token.trim().takeIf { it.isNotEmpty() }?.let { runCatching { Ability.valueOf(it.uppercase()) }.getOrNull() }
+    }.distinct()
+
+    private fun inferredPrimaryAbilities(rule: RuleRecord): List<Ability> = when (rule.effects["spellcasting"]) {
+        "arcane_int" -> listOf(Ability.INTELLIGENCE)
+        "divine_wis" -> listOf(Ability.WISDOM)
+        "spontaneous_cha" -> listOf(Ability.CHARISMA)
+        else -> emptyList()
+    }
+
+    private fun classPriorityAbilities(rule: RuleRecord): Set<Ability> = (
+        parseAbilities(rule.effects["fit.primaryAbilities"]) +
+            parseAbilities(rule.effects["fit.secondaryAbilities"]) +
+            inferredPrimaryAbilities(rule)
+        ).toSet()
+
+    private fun classAbilityReason(ability: Ability, score: Int, weight: Int, role: String): FitReason {
+        val contribution = modifier(score) * weight
+        val type = when {
+            contribution > 0 -> FitReasonType.REINFORCES
+            contribution < 0 -> FitReasonType.TRADEOFF
+            else -> FitReasonType.MITIGATES
+        }
+        return FitReason(type, ability, contribution, "${abilityLabel(ability)} $score (${modifier(score).signed()}) est une caractéristique $role : ${contribution.signed()} au score de compatibilité.")
+    }
+
+    private fun raceAbilityReason(ability: Ability, score: Int, bonus: Int, classPriority: Boolean): FitReason {
+        val modifierDelta = modifier(score + bonus) - modifier(score)
+        val classContribution = when { classPriority && bonus > 0 -> 2; classPriority && bonus < 0 -> -2; else -> 0 }
+        val contribution = modifierDelta * 4 + bonus + classContribution
+        val type = when {
+            bonus < 0 -> FitReasonType.TRADEOFF
+            score < 12 -> FitReasonType.MITIGATES
+            else -> FitReasonType.REINFORCES
+        }
+        val classNote = if (classPriority) " Cette caractéristique est prioritaire pour la classe choisie." else ""
+        return FitReason(type, ability, contribution, "${abilityLabel(ability)} $score avec ${bonus.signed()} racial : modificateur ${modifier(score).signed()} à ${modifier(score + bonus).signed()}, contribution ${contribution.signed()}.$classNote")
+    }
+
+    private fun flexibleScore(score: Int, bonus: Int): Int = (modifier(score + bonus) - modifier(score)) * 4 + bonus
+
+    private fun manualRecommendation(rule: RuleRecord, explanation: String) = FitRecommendation(
+        rule.id, rule.name, 0, listOf(FitReason(FitReasonType.MANUAL_REVIEW, null, 0, explanation)), requiresManualReview = true,
+    )
+
+    private fun Int.signed(): String = if (this >= 0) "+$this" else toString()
+
+    private fun abilityLabel(ability: Ability): String = when (ability) {
+        Ability.STRENGTH -> "Force"
+        Ability.DEXTERITY -> "Dextérité"
+        Ability.CONSTITUTION -> "Constitution"
+        Ability.INTELLIGENCE -> "Intelligence"
+        Ability.WISDOM -> "Sagesse"
+        Ability.CHARISMA -> "Charisme"
+    }
 
     fun baseAttack(level: Int, progression: String): Int = when (progression) {
         "full" -> level
@@ -83,13 +299,17 @@ object PathfinderRulesEngine {
         val selectedRules = rules.filter { it.id in sheet.featIds }
         val effectAc = sheet.combat.effects.sumOf { it.modifiers["ac"] ?: 0 } + selectedRules.sumOf { it.effects["ac"]?.toIntOrNull() ?: 0 }
         val featHp = selectedRules.sumOf { it.effects["hp"]?.toIntOrNull() ?: 0 }
-        val maxHp = max(1, characterClass.hitDie + mod(Ability.CONSTITUTION) * sheet.level + sheet.hitPointGains.sum() + featHp)
+        val firstLevelHp = sheet.firstHitDieRoll?.coerceIn(1, characterClass.hitDie) ?: characterClass.hitDie
+        val maxHp = max(1, firstLevelHp + mod(Ability.CONSTITUTION) * sheet.level + sheet.hitPointGains.sum() + featHp)
         val castingAbility = when (characterClass.spellcasting) {
             "arcane_int" -> Ability.INTELLIGENCE
             "divine_wis" -> Ability.WISDOM
             "spontaneous_cha" -> Ability.CHARISMA
             else -> null
         }
+        val classRule = rules.firstOrNull { it.id == sheet.classId }
+        val classSkillIds = classRule?.effects?.get("classSkills").orEmpty().split(',').map(String::trim).filter(String::isNotBlank).toSet()
+        val raceClassSkillIds = race?.rule?.effects?.get("raceClassSkills").orEmpty().split(',').map(String::trim).filter(String::isNotBlank).toSet()
         val derived = DerivedStats(
             maxHp = maxHp,
             armorClass = 10 + dexForAc + (activeArmor?.armorBonus ?: 0) + effectAc,
@@ -109,7 +329,11 @@ object PathfinderRulesEngine {
                 val skillRule = rules.firstOrNull { it.id == rank.skillId }
                 val ability = skillRule?.effects?.get("ability")?.let { runCatching { Ability.valueOf(it) }.getOrNull() }
                 val armorPenalty = if (ability in setOf(Ability.STRENGTH, Ability.DEXTERITY)) activeArmor?.armorCheckPenalty ?: 0 else 0
-                rank.skillId to (rank.ranks + (ability?.let(::mod) ?: 0) + (if (rank.classSkill && rank.ranks > 0) 3 else 0) + rank.miscBonus + armorPenalty)
+                val isClassSkill = rank.skillId in classSkillIds || rank.skillId in raceClassSkillIds || rank.classSkill
+                val racialBonus = race?.rule?.effects?.get("skill.${rank.skillId}.racialBonus")?.toIntOrNull()
+                    ?: race?.rule?.effects?.get("skillBonus.${rank.skillId}")?.toIntOrNull()
+                    ?: 0
+                rank.skillId to (rank.ranks + (ability?.let(::mod) ?: 0) + (if (isClassSkill && rank.ranks > 0) 3 else 0) + racialBonus + rank.miscBonus + armorPenalty)
             },
             weaponAttacks = sheet.weapons.filter { it.item.equipped }.associate { weapon ->
                 weapon.item.name to "Attaque ${(bab + mod(Ability.STRENGTH) + weapon.attackBonus).let { if (it >= 0) "+$it" else "$it" }} • ${weapon.damage}${weapon.damageBonus.takeIf { it != 0 }?.let { if (it > 0) "+$it" else "$it" } ?: ""}"
@@ -158,7 +382,7 @@ object PathfinderRulesEngine {
         }.map { it.id }.toSet()
         val eligibleSpells = rules.filter { rule ->
             rule.category == RuleCategory.SPELL && rule.id !in sheet.knownSpellIds &&
-                spellLevelForClass(rule, classRule)?.let { it <= highestSpellLevel(classRule, next) } == true &&
+                spellLevelForClass(rule, classRule, sheet.featIds.toSet())?.let { it <= highestSpellLevel(classRule, next) } == true &&
                 eligibility(rule, proposed) == Eligibility.ELIGIBLE
         }.map { it.id }.toSet()
         return LevelUpRequirements(next, hitDie, skillPoints, featChoices, next % 4 == 0, spellChoices, eligibleFeats, eligibleSpells, progression)
@@ -244,9 +468,12 @@ object PathfinderRulesEngine {
         return sheet.copy(combat = sheet.combat.copy(round = sheet.combat.round + 1, effects = remaining, reminders = expiryReminders))
     }
 
-    fun spellLevelForClass(rule: RuleRecord, classRule: RuleRecord?): Int? {
+    fun spellLevelForClass(rule: RuleRecord, classRule: RuleRecord?, selectedFeatIds: Set<String> = emptySet()): Int? {
         val clazz = classRule ?: return null
         rule.effects["class.${clazz.id}.level"]?.toIntOrNull()?.let { return it }
+        val classSlug = clazz.name.asciiSlug()
+        rule.effects["class.$classSlug.level"]?.toIntOrNull()?.let { return it }
+        rule.effects["class.${clazz.id.removePrefix("class-")}.level"]?.toIntOrNull()?.let { return it }
         clazz.effects["spellLevelKey"]?.let { key -> rule.effects[key]?.toIntOrNull()?.let { return it } }
         val identity = "${clazz.id} ${clazz.name}".lowercase()
         val fallbackKeys = when {
@@ -257,17 +484,32 @@ object PathfinderRulesEngine {
             "sorcerer" in identity || "ensorceleur" in identity -> listOf("sorcererLevel")
             else -> emptyList()
         }
-        return fallbackKeys.firstNotNullOfOrNull { rule.effects[it]?.toIntOrNull() }
+        fallbackKeys.firstNotNullOfOrNull { rule.effects[it]?.toIntOrNull() }?.let { return it }
+        val hasSpellProgression = clazz.effects.keys.any { it.startsWith("maxSpellLevel.") || it.startsWith("slots.") } || clazz.effects["spellLevelKey"] != null
+        return if (hasSpellProgression && "feat-sahir-afiyun" in selectedFeatIds) rule.effects["spellList.sahir-afiyun.level"]?.toIntOrNull() else null
     }
 
-    fun availableSpellIds(rules: List<RuleRecord>, classRule: RuleRecord?): Set<String> =
+    fun availableSpellIds(rules: List<RuleRecord>, classRule: RuleRecord?, characterLevel: Int? = null, selectedFeatIds: Set<String> = emptySet()): Set<String> =
         rules.asSequence()
-            .filter { it.category == RuleCategory.SPELL && spellLevelForClass(it, classRule) != null }
+            .filter { rule ->
+                if (rule.category != RuleCategory.SPELL) false
+                else spellLevelForClass(rule, classRule, selectedFeatIds)?.let { spellLevel ->
+                    if (characterLevel == null) true else highestSpellLevel(classRule, characterLevel).let { maximum -> maximum >= 0 && spellLevel <= maximum }
+                } == true
+            }
             .map { it.id }
             .toSet()
+
+    fun availableSpellIds(rules: List<RuleRecord>, classRule: RuleRecord?, sheet: CharacterSheet): Set<String> =
+        availableSpellIds(rules, classRule, sheet.level, sheet.featIds.toSet())
 
     private fun highestSpellLevel(classRule: RuleRecord?, level: Int): Int =
         classRule?.effects?.get("maxSpellLevel.$level")?.toIntOrNull()
             ?: classRule?.effects?.keys?.mapNotNull { key -> key.removePrefix("slots.").takeIf { key.startsWith("slots.") }?.toIntOrNull() }?.maxOrNull()
             ?: -1
+
+    private fun String.asciiSlug(): String = Normalizer.normalize(lowercase(), Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")
+        .replace(Regex("[^a-z0-9]+"), "-")
+        .trim('-')
 }

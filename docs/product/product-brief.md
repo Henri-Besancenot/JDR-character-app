@@ -12,7 +12,9 @@ explain available options, and link every rule-backed option to its source page.
 - Primary user: a Pathfinder player managing one or more characters during a campaign.
 - The player can make rules-valid choices without repeatedly searching external pages.
 - During play, the player can see current character state and quickly update expendable resources.
-- The player remains the decision-maker: the app filters and explains valid options but never recommends or automatically selects an optimized build.
+- The player remains the decision-maker: during creation the app may rank explainable
+  class and race fits from rolled abilities, but it never automatically selects a choice
+  or presents the ranking as an optimized build.
 
 ## First-version scope
 
@@ -24,8 +26,9 @@ explain available options, and link every rule-backed option to its source page.
    Archetype, AbilityScore, Skill, SkillRank, Feat, Spell, SpellList, Item, Weapon,
    Armor, Ability, Condition, ActiveEffect, CombatReminder, Prerequisite, RuleSource,
    and LevelUpChoice.
-4. Multiple locally stored characters and a guided creation flow for race, class,
-   ability scores, skills, feats, spells where applicable, and equipment.
+4. Multiple locally stored characters and the ordered guided creation flow defined
+   in `creation-flow.md`: roll abilities first, review class fits, choose class,
+   review race fits, choose race, then complete dependent HP and rule choices.
 5. Rule validation and calculation of ability modifiers, HP, AC, initiative, attack
    bonuses, saves, skill bonuses, and other supported derived values.
 6. Character dashboard, inventory/equipment, spells/abilities tracking, and notes.
@@ -36,7 +39,8 @@ explain available options, and link every rule-backed option to its source page.
 
 ## Explicit exclusions
 
-- Build optimization, upgrade recommendations, or automatic player choices.
+- Build optimization, level-up recommendations, or automatic player choices. Explainable
+  class/race fit guidance during initial creation is explicitly included and is not an optimization claim.
 - Online accounts, cloud synchronization, multiplayer, GM campaign management, or network play.
 - A general homebrew rules engine; free-text homebrew rulings remain available in notes.
 - Rules content without a retained source URL.
@@ -46,6 +50,8 @@ explain available options, and link every rule-backed option to its source page.
 ## Product principles
 
 - Player agency: show valid choices, explanations, effects, and citations; never choose for the player.
+- Explainable creation guidance: every class/race recommendation names the one or two
+  rolled abilities and imported rule metadata that caused it; all valid alternatives remain visible.
 - Traceability: every imported rule record and rule-backed option retains its Pathfinder-Fr URL.
 - Offline-first: character play and rules browsing work without a network after data import.
 - Explain invalidity: unavailable choices identify unmet prerequisites rather than silently disappearing where explanation is useful.
@@ -70,8 +76,8 @@ explain available options, and link every rule-backed option to its source page.
 - A user selects a prepared/imported rules database before all rule-aware features are available.
 - Single-class progression is the minimum supported path. The model may allow future
   multiclass support, but multiclass behavior is not accepted into version one unless separately specified.
-- Character ability scores may be entered manually or generated using a configured method;
-  the exact generation methods remain a refinement decision.
+- The primary first-version path rolls ability scores before class and race selection.
+  A configured manual-entry alternative may exist, but must produce the same recommendation flow.
 - The user is responsible for obtaining and importing content they are permitted to use.
 - French is the source-content language. Application UI localization is not yet specified.
 
@@ -79,7 +85,8 @@ explain available options, and link every rule-backed option to its source page.
 
 1. Confirm Pathfinder edition and allowed source books/content boundaries.
 2. Confirm permission, terms, attribution, and redistribution rules for scraping and packaging Pathfinder-Fr content.
-3. Select supported ability-score generation methods and HP-at-level-up methods.
+3. Confirm the supported ability-score roll method and whether the active rules require
+   a roll, maximum, or fixed value for first-level hit points.
 4. Decide whether archetypes and multiclassing are required for the first release or only modeled for later use.
 5. Define minimum Android SDK, device classes, and UI language(s).
 
@@ -88,4 +95,3 @@ explain available options, and link every rule-backed option to its source page.
 - A player can import rules, create and reopen a valid local character, inspect cited
   rules, complete a guided level-up, run a combat session, and export the character.
 - All selected first-version stories meet their acceptance criteria with independent test evidence.
-

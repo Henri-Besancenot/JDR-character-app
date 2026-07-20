@@ -4,19 +4,21 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import fr.pathfinder.companion.model.RuleRecord
 
+val LocalRuleNavigator = staticCompositionLocalOf<(String) -> Unit> { {} }
+
 @Composable
-fun ScreenList(padding: PaddingValues, content: LazyListScope.() -> Unit) {
+fun ScreenList(padding: PaddingValues, bottomContentPadding: androidx.compose.ui.unit.Dp = 16.dp, content: LazyListScope.() -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
     )
@@ -24,11 +26,11 @@ fun ScreenList(padding: PaddingValues, content: LazyListScope.() -> Unit) {
 
 @Composable
 fun RuleSourceButton(rule: RuleRecord, modifier: Modifier = Modifier) {
-    val uri = LocalUriHandler.current
-    TextButton(onClick = { runCatching { uri.openUri(rule.source.url) } }, modifier = modifier) {
-        Icon(Icons.Default.OpenInNew, null)
+    val navigate = LocalRuleNavigator.current
+    TextButton(onClick = { navigate(rule.id) }, modifier = modifier) {
+        Icon(Icons.Default.MenuBook, null)
         Spacer(Modifier.width(6.dp))
-        Text("Source Pathfinder-Fr")
+        Text("Voir la fiche détaillée")
     }
 }
 

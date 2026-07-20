@@ -6,7 +6,7 @@ active_work_items:
     state: release_ready
     owner: manager
     revision: working-tree-2026-07-17
-    artifact_id: 0DEA2A1906B7FE0CDACF765D3B0DA17593DBA1007CDF078FCEBF774040DF5CC1
+    artifact_id: 0DD89906C986F613B1FD552741DB0785C0E2773A8972363FBB3ECD5E37F02795
     blocked_gate: null
     return_state: null
     requested_decision: null
@@ -17,5 +17,50 @@ active_work_items:
       verification: 2
       product_acceptance: 2
       release_ready: 0
+  STORY-014:
+    state: release_ready
+    owner: manager
+    revision: working-tree-2026-07-20
+    artifact_id: 9A2F6279ABC7E503FE75D037EBAA569357CC9B714E09679A4E8307D7DC2A749F
+    blocked_gate: null
+    return_state: null
+    requested_decision: null
+    rework_cycles:
+      specification: 0
+      architecture: 0
+      review: 3
+      verification: 3
+      product_acceptance: 0
+      release_ready: 0
+  STORY-015:
+    state: release_ready
+    owner: manager
+    revision: working-tree-2026-07-20
+    artifact_id: 1F1B1DC2AF504EDA8AD07B508F23BB6094BEA6D9A13CCCF19025495BAF893A16
+    blocked_gate: null
+    return_state: null
+    requested_decision: null
+    rework_cycles:
+      specification: 0
+      architecture: 0
+      review: 1
+      verification: 1
+      product_acceptance: 0
+      release_ready: 0
+  STORY-016:
+    state: release_ready
+    owner: manager
+    revision: working-tree-2026-07-20
+    artifact_id: C0BB028E78075469E31A4AD3BCAD0438B041A382AF6F0F8293C2BF9C1EA76AE5
+    blocked_gate: null
+    return_state: null
+    requested_decision: null
+    rework_cycles:
+      specification: 0
+      architecture: 0
+      review: 1
+      verification: 1
+      product_acceptance: 0
+      release_ready: 0
 blocked_items: []
-last_updated: 2026-07-17
+last_updated: 2026-07-20

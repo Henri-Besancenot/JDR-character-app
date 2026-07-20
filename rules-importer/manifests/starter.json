@@ -2,12 +2,12 @@
   "packId": "pathfinder-fr-starter",
   "packVersion": 1,
   "pages": [
-    { "id": "index-races", "category": "RACE", "nameOverride": "Races", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Races.ashx", "discoverRuleLinks": true },
-    { "id": "index-classes", "category": "CLASS", "nameOverride": "Classes", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Classes.ashx", "discoverRuleLinks": true },
-    { "id": "index-feats", "category": "FEAT", "nameOverride": "Dons", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Dons.ashx", "discoverRuleLinks": true },
-    { "id": "index-spells", "category": "SPELL", "nameOverride": "Sorts", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Sorts.ashx", "discoverRuleLinks": true },
-    { "id": "index-skills", "category": "SKILL", "nameOverride": "Compétences", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Compétences.ashx", "discoverRuleLinks": true },
-    { "id": "index-conditions", "category": "CONDITION", "nameOverride": "États préjudiciables", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.États préjudiciables.ashx", "discoverRuleLinks": true },
+    { "id": "index-races", "category": "RACE", "nameOverride": "Races", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Races.ashx", "discoverRuleLinks": true, "crawlDepth": 1 },
+    { "id": "index-classes", "category": "CLASS", "nameOverride": "Classes", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Classes.ashx", "discoverRuleLinks": true, "crawlDepth": 1 },
+    { "id": "index-feats", "category": "FEAT", "nameOverride": "Dons", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Dons.ashx", "discoverRuleLinks": true, "crawlDepth": 2 },
+    { "id": "index-spells", "category": "SPELL", "nameOverride": "Sorts", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Sorts.ashx", "discoverRuleLinks": true, "crawlDepth": 2 },
+    { "id": "index-skills", "category": "SKILL", "nameOverride": "Compétences", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Compétences.ashx", "discoverRuleLinks": true, "crawlDepth": 1 },
+    { "id": "index-conditions", "category": "CONDITION", "nameOverride": "États préjudiciables", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.États préjudiciables.ashx", "discoverRuleLinks": false },
     { "id": "index-equipment", "category": "EQUIPMENT", "nameOverride": "Équipement", "url": "https://www.pathfinder-fr.org/Wiki/Pathfinder-RPG.Équipement.ashx", "discoverRuleLinks": true }
   ]
 }

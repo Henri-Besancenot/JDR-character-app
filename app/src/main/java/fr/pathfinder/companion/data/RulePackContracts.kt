@@ -7,6 +7,7 @@ import java.net.URI
 import java.security.MessageDigest
 
 object RulePackContracts {
+    private val digestJson = Json { encodeDefaults = true }
     private val safeId = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
     private val safePackId = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
     private val sha256 = Regex("[0-9a-fA-F]{64}")
@@ -18,7 +19,7 @@ object RulePackContracts {
     )
 
     fun digest(rules: List<RuleRecord>, json: Json): String =
-        MessageDigest.getInstance("SHA-256").digest(json.encodeToString(rules).toByteArray(Charsets.UTF_8))
+        MessageDigest.getInstance("SHA-256").digest(digestJson.encodeToString(rules).toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
     fun validatePack(pack: RulePackEnvelope, json: Json) {

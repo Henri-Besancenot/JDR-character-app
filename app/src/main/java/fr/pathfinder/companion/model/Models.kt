@@ -139,6 +139,7 @@ data class CharacterSheet(
     val derived: DerivedStats = DerivedStats(),
     val combat: CombatState = CombatState(),
     val levelUpHistory: List<String> = emptyList(),
+    val firstHitDieRoll: Int? = null,
     val hitPointGains: List<Int> = emptyList(),
     val hpInitialized: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis(),
@@ -154,10 +155,13 @@ data class CharacterCreationDraft(
     val classId: String = "",
     val archetypeId: String? = null,
     val abilityScores: Map<Ability, Int> = Ability.entries.associateWith { 10 },
+    val abilityScoresRolled: Boolean = abilityScores.values.any { it != 10 },
     val skillIds: List<String> = emptyList(),
     val featIds: List<String> = emptyList(),
     val spellIds: List<String> = emptyList(),
+    val otherChoiceIds: List<String> = emptyList(),
     val equipmentRuleIds: List<String> = emptyList(),
+    val firstHitDieRoll: Int? = null,
 )
 
 @Serializable

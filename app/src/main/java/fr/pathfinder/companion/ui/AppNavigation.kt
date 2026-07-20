@@ -49,17 +49,20 @@ fun AppNavigation(viewModel: AppViewModel) {
             }
         },
     ) { padding ->
-        NavHost(nav, startDestination = "characters") {
-            composable("characters") { CharacterListScreen(viewModel, padding, onCreate = { nav.navigate("create") }, onOpen = { id -> nav.navigate("dashboard/$id") }) }
-            composable("create") { CharacterCreationScreen(viewModel, padding, onDone = { id -> nav.navigate("dashboard/$id") { popUpTo("characters") } }) }
-            composable("dashboard/{characterId}") { entry -> val id = entry.arguments?.getString("characterId").orEmpty(); LaunchedEffect(id) { viewModel.selectCharacter(id) }; DashboardScreen(viewModel, padding, onNavigate = { route -> nav.navigate("$route/$id") }) }
-            composable("levelup/{characterId}") { entry -> CharacterRoute(entry.arguments?.getString("characterId"), viewModel) { LevelUpScreen(viewModel, padding) } }
-            composable("combat/{characterId}") { entry -> CharacterRoute(entry.arguments?.getString("characterId"), viewModel) { CombatScreen(viewModel, padding) } }
-            composable("inventory/{characterId}") { entry -> CharacterRoute(entry.arguments?.getString("characterId"), viewModel) { InventoryScreen(viewModel, padding) } }
-            composable("spells/{characterId}") { entry -> CharacterRoute(entry.arguments?.getString("characterId"), viewModel) { SpellsAbilitiesScreen(viewModel, padding) } }
-            composable("notes/{characterId}") { entry -> CharacterRoute(entry.arguments?.getString("characterId"), viewModel) { NotesScreen(viewModel, padding) } }
-            composable("rules") { RulesBrowserScreen(viewModel, padding) }
-            composable("settings") { ImportExportScreen(viewModel, padding) }
+        CompositionLocalProvider(LocalRuleNavigator provides { ruleId -> nav.navigate("rule/$ruleId") }) {
+            NavHost(nav, startDestination = "characters") {
+                composable("characters") { CharacterListScreen(viewModel, padding, onCreate = { nav.navigate("create") }, onOpen = { id -> nav.navigate("dashboard/$id") }) }
+                composable("create") { CharacterCreationScreen(viewModel, padding, onDone = { id -> nav.navigate("dashboard/$id") { popUpTo("characters") } }) }
+                composable("dashboard/{characterId}") { entry -> val id = entry.arguments?.getString("characterId").orEmpty(); LaunchedEffect(id) { viewModel.selectCharacter(id) }; DashboardScreen(viewModel, padding, onNavigate = { route -> nav.navigate("$route/$id") }) }
+                composable("levelup/{characterId}") { entry -> CharacterRoute(entry.arguments?.getString("characterId"), viewModel) { LevelUpScreen(viewModel, padding) } }
+                composable("combat/{characterId}") { entry -> CharacterRoute(entry.arguments?.getString("characterId"), viewModel) { CombatScreen(viewModel, padding) } }
+                composable("inventory/{characterId}") { entry -> CharacterRoute(entry.arguments?.getString("characterId"), viewModel) { InventoryScreen(viewModel, padding) } }
+                composable("spells/{characterId}") { entry -> CharacterRoute(entry.arguments?.getString("characterId"), viewModel) { SpellsAbilitiesScreen(viewModel, padding) } }
+                composable("notes/{characterId}") { entry -> CharacterRoute(entry.arguments?.getString("characterId"), viewModel) { NotesScreen(viewModel, padding) } }
+                composable("rules") { RulesBrowserScreen(viewModel, padding) }
+                composable("rule/{ruleId}") { entry -> RuleDetailScreen(viewModel, entry.arguments?.getString("ruleId").orEmpty(), padding) }
+                composable("settings") { ImportExportScreen(viewModel, padding) }
+            }
         }
     }
 }
@@ -80,6 +83,7 @@ private fun titleFor(route: String?): String = when (route?.substringBefore('/')
     "spells" -> "Sorts et aptitudes"
     "notes" -> "Notes"
     "rules" -> "Encyclopédie des règles"
+    "rule" -> "Fiche de règle"
     "settings" -> "Import et export"
     else -> "Pathfinder Compagnon"
 }

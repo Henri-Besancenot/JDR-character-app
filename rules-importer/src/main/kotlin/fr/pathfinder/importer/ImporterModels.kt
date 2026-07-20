@@ -3,7 +3,15 @@ package fr.pathfinder.importer
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class ImportPage(val id: String, val category: String, val url: String, val nameOverride: String? = null, val discoverRuleLinks: Boolean = false)
+data class ImportPage(
+    val id: String,
+    val category: String,
+    val url: String,
+    val nameOverride: String? = null,
+    val discoverRuleLinks: Boolean = false,
+    val crawlDepth: Int = 1,
+    val maxPages: Int = 10_000,
+)
 
 @Serializable
 data class ImportManifest(

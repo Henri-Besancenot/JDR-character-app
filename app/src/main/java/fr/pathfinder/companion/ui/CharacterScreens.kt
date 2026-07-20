@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fr.pathfinder.companion.data.toCharacterClass
 import fr.pathfinder.companion.data.toRace
@@ -68,105 +69,218 @@ fun CharacterCreationScreen(viewModel: AppViewModel, padding: PaddingValues, onD
     var classId by remember { mutableStateOf(persistedDraft?.classId.orEmpty()) }
     var archetypeId by remember { mutableStateOf(persistedDraft?.archetypeId) }
     var scores by remember { mutableStateOf(persistedDraft?.abilityScores ?: Ability.entries.associateWith { 10 }) }
+    var abilityScoresRolled by remember { mutableStateOf(persistedDraft?.abilityScoresRolled ?: false) }
     var skills by remember { mutableStateOf(persistedDraft?.skillIds ?: emptyList()) }
     var feats by remember { mutableStateOf(persistedDraft?.featIds ?: emptyList()) }
     var spells by remember { mutableStateOf(persistedDraft?.spellIds ?: emptyList()) }
+    var otherChoices by remember { mutableStateOf(persistedDraft?.otherChoiceIds ?: emptyList()) }
     var equipment by remember { mutableStateOf(persistedDraft?.equipmentRuleIds ?: emptyList()) }
-    var previousAncestry by remember { mutableStateOf(raceId to classId) }
+    var firstHitDieRoll by remember { mutableStateOf(persistedDraft?.firstHitDieRoll) }
     val races = rules.filter { it.category == RuleCategory.RACE }
-    val classes = rules.filter { it.category == RuleCategory.CLASS }
+    val classes = rules.filter { it.category == RuleCategory.CLASS && it.effects["classGroup"] != null }
     val selectedClass = classes.firstOrNull { it.id == classId }
-    val draft = remember(raceId, classId, archetypeId, scores, skills, feats, spells, rules) {
-        val base = CharacterSheet(name = name, raceId = raceId, classId = classId, archetypeId = archetypeId, rulePackId = viewModel.activeRulePackId.value, abilityScores = Ability.entries.map { AbilityScore(it, scores[it] ?: 10) }, skillRanks = skills.map { SkillRank(it, 1) }, featIds = feats, knownSpellIds = spells)
+    val selectedArchetype = rules.firstOrNull { it.id == archetypeId && it.category == RuleCategory.ARCHETYPE && it.effects["classId"] == classId }
+    val creationClassSkillIds = resolvedClassSkillIds(selectedClass, selectedArchetype)
+    val selectedRace = races.firstOrNull { it.id == raceId }
+    val hitDie = selectedClass?.effects?.get("hitDie")?.toIntOrNull()?.coerceAtLeast(1) ?: 8
+    val classRecommendations = remember(scores, classes) { PathfinderRulesEngine.rankClassRecommendations(scores, classes) }
+    val raceRecommendations = remember(scores, selectedClass, rules) { PathfinderRulesEngine.rankRaceRecommendations(scores, selectedClass, rules) }
+    val draft = remember(name, raceId, classId, archetypeId, scores, skills, feats, spells, firstHitDieRoll, rules, creationClassSkillIds) {
+        val base = CharacterSheet(name = name, raceId = raceId, classId = classId, archetypeId = archetypeId, rulePackId = viewModel.activeRulePackId.value, abilityScores = Ability.entries.map { AbilityScore(it, scores[it] ?: 10) }, firstHitDieRoll = firstHitDieRoll, skillRanks = skills.map { SkillRank(it, 1, classSkill = it in creationClassSkillIds) }, featIds = feats, knownSpellIds = spells)
         selectedClass?.let { PathfinderRulesEngine.calculate(base, it.toCharacterClass(), races.firstOrNull { r -> r.id == raceId }?.toRace(), rules) } ?: base
     }
-    LaunchedEffect(raceId, classId) {
-        val current = raceId to classId
-        if (current != previousAncestry) {
-            skills = emptyList(); feats = emptyList(); spells = emptyList(); equipment = emptyList(); archetypeId = null
-            previousAncestry = current
-        }
-    }
     val maxSkills = selectedClass?.toCharacterClass()?.let { (it.skillPoints + draft.abilityScores.first { s -> s.ability == Ability.INTELLIGENCE }.modifier).coerceAtLeast(1) } ?: 1
-    val maxFeats = if (raceId == "race-human") 2 else 1
-    val steps = listOf("Identité", "Race", "Classe", "Archétype", "Caractéristiques", "Compétences", "Dons", "Sorts", "Équipement", "Validation")
+    val creationRequirements = remember(draft, rules) { PathfinderRulesEngine.creationRequirements(draft, rules) }
+    val steps = listOf("Caractéristiques", "Affinités de classe", "Classe", "Affinités de race", "Race", "Identité et archétype", "Points de vie", "Compétences", "Dons", "Sorts", "Autres choix", "Équipement", "Validation")
 
-    LaunchedEffect(step, name, raceId, classId, archetypeId, scores, skills, feats, spells, equipment) {
-        viewModel.saveCreationDraft(CharacterCreationDraft(step, name, raceId, classId, archetypeId, scores, skills, feats, spells, equipment))
+    LaunchedEffect(creationRequirements, maxSkills) {
+        val validFeats = feats.filter { it in creationRequirements.eligibleFeatIds }.take(creationRequirements.featChoices)
+        val validSpells = spells.filter { it in creationRequirements.eligibleSpellIds }.take(creationRequirements.spellChoices)
+        val validOtherChoices = creationRequirements.otherChoiceGroups.flatMap { group ->
+            otherChoices.filter { it in group.eligibleRuleIds }.take(group.requiredCount)
+        }.distinct().take(creationRequirements.otherChoiceCount)
+        val validSkills = skills.take(maxSkills)
+        if (validFeats != feats) feats = validFeats
+        if (validSpells != spells) spells = validSpells
+        if (validOtherChoices != otherChoices) otherChoices = validOtherChoices
+        if (validSkills != skills) skills = validSkills
     }
 
-    ScreenList(padding) {
+    LaunchedEffect(step, name, raceId, classId, archetypeId, scores, abilityScoresRolled, skills, feats, spells, otherChoices, equipment, firstHitDieRoll) {
+        viewModel.saveCreationDraft(
+            CharacterCreationDraft(
+                step = step,
+                name = name,
+                raceId = raceId,
+                classId = classId,
+                archetypeId = archetypeId,
+                abilityScores = scores,
+                abilityScoresRolled = abilityScoresRolled,
+                skillIds = skills,
+                featIds = feats,
+                spellIds = spells,
+                otherChoiceIds = otherChoices,
+                equipmentRuleIds = equipment,
+                firstHitDieRoll = firstHitDieRoll,
+            )
+        )
+    }
+
+    val creationErrors = PathfinderRulesEngine.validateCreationSelections(draft, rules, feats, spells, otherChoices)
+    val finalValid = abilityScoresRolled && name.isNotBlank() && raceId.isNotBlank() && classId.isNotBlank() && firstHitDieRoll in 1..hitDie && skills.size <= maxSkills && creationErrors.isEmpty()
+    val valid = when (step) { 0 -> abilityScoresRolled; 1 -> classes.isNotEmpty(); 2 -> classId.isNotBlank(); 3 -> races.isNotEmpty() && classId.isNotBlank(); 4 -> raceId.isNotBlank(); 5 -> name.isNotBlank(); 6 -> firstHitDieRoll in 1..hitDie; steps.lastIndex -> finalValid; else -> true }
+    val proceed: () -> Unit = {
+        if (step < steps.lastIndex) step++ else viewModel.createCharacter(name, raceId, classId, archetypeId, scores, abilityScoresRolled, skills, feats, spells, otherChoices, rules.filter { it.id in equipment }, firstHitDieRoll!!, onDone)
+    }
+
+    Box(Modifier.fillMaxSize()) {
+    ScreenList(padding, bottomContentPadding = 96.dp) {
         item {
             LinearProgressIndicator(progress = { (step + 1f) / steps.size }, modifier = Modifier.fillMaxWidth())
             Text("Étape ${step + 1}/${steps.size} — ${steps[step]}", style = MaterialTheme.typography.titleMedium)
         }
         when (step) {
-            0 -> item { OutlinedTextField(name, { name = it }, label = { Text("Nom du personnage") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
-            1 -> items(races) { rule -> SelectableRule(rule, raceId == rule.id) { raceId = rule.id } }
-            2 -> items(classes) { rule -> SelectableRule(rule, classId == rule.id) { classId = rule.id } }
-            3 -> {
-                item { FilterChip(selected = archetypeId == null, onClick = { archetypeId = null }, label = { Text("Aucun archétype") }) }
-                items(rules.filter { it.category == RuleCategory.ARCHETYPE && (it.effects["classId"] == null || it.effects["classId"] == classId) }) { rule -> SelectableRule(rule, archetypeId == rule.id) { archetypeId = rule.id } }
-            }
-            4 -> {
+            0 -> {
                 item {
-                    OutlinedButton(onClick = { scores = Ability.entries.associateWith { PathfinderRulesEngine.rollAbilityScore() } }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Casino, null); Spacer(Modifier.width(8.dp)); Text("Lancer 4d6, garder les 3 meilleurs") }
+                    Text("Méthode : lancez 4d6 et gardez les 3 meilleurs dés pour chaque caractéristique.")
+                    OutlinedButton(onClick = { scores = Ability.entries.associateWith { PathfinderRulesEngine.rollAbilityScore() }; abilityScoresRolled = true }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Casino, null); Spacer(Modifier.width(8.dp)); Text("Lancer les six caractéristiques") }
+                    if (!abilityScoresRolled) Text("Lancez les caractéristiques pour débloquer les recommandations.", color = MaterialTheme.colorScheme.error)
                 }
                 items(Ability.entries) { ability ->
-                    val racial = races.firstOrNull { it.id == raceId }?.toRace()?.abilityBonuses?.get(ability) ?: 0
                     SectionCard(ability.label()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { scores = scores + (ability to ((scores[ability] ?: 10) - 1).coerceAtLeast(3)) }) { Icon(Icons.Default.Remove, "Réduire") }
-                            Text("${scores[ability]} ${if (racial != 0) "(${racial.signed()} racial)" else ""}", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                            Text("Mod ${draft.abilityScores.first { it.ability == ability }.modifier.signed()}")
+                            Text("${scores[ability]}", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                            Text("Mod ${Math.floorDiv((scores[ability] ?: 10) - 10, 2).signed()}")
                             IconButton(onClick = { scores = scores + (ability to ((scores[ability] ?: 10) + 1).coerceAtMost(20)) }) { Icon(Icons.Default.Add, "Augmenter") }
                         }
                     }
                 }
             }
+            1 -> {
+                item { Text("Ces affinités sont des conseils : elles ne sélectionnent ni ne masquent aucune classe.") }
+                if (classRecommendations.isEmpty()) item { EmptyState("Classes introuvables", "Importez un pack contenant des classes pour poursuivre. Le brouillon est conservé.") }
+                items(classRecommendations, key = { it.ruleId }) { recommendation -> RecommendationCard(recommendation, rules.firstOrNull { it.id == recommendation.ruleId }) }
+            }
+            2 -> {
+                listOf(
+                    "core" to "Classes de base",
+                    "supplemental" to "Classes supplémentaires",
+                    "hybrid" to "Classes hybrides",
+                    "occult" to "Classes occultes",
+                ).forEach { (group, label) ->
+                    val groupedClasses = classes.filter { it.effects["classGroup"] == group }.sortedBy { it.name }
+                    if (groupedClasses.isNotEmpty()) item { Text(label, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
+                    items(groupedClasses, key = { it.id }) { rule ->
+                        SelectableRule(rule, classId == rule.id) {
+                            if (classId != rule.id) {
+                                classId = rule.id
+                                archetypeId = null
+                                firstHitDieRoll = null
+                            }
+                        }
+                    }
+                }
+            }
+            3 -> {
+                item { Text("Affinités raciales pour vos caractéristiques et la classe ${selectedClass?.name ?: "sélectionnée"}. Renforcement, compensation et compromis sont distingués.") }
+                if (raceRecommendations.isEmpty()) item { EmptyState("Races introuvables", "Importez un pack contenant des races pour poursuivre. Le brouillon est conservé.") }
+                items(raceRecommendations, key = { it.ruleId }) { recommendation -> RecommendationCard(recommendation, rules.firstOrNull { it.id == recommendation.ruleId }) }
+            }
+            4 -> items(races, key = { it.id }) { rule -> SelectableRule(rule, raceId == rule.id) { if (raceId != rule.id) raceId = rule.id } }
             5 -> {
-                item { Text("Choisissez jusqu'à $maxSkills compétence(s) à 1 rang.") }
-                items(rules.filter { it.category == RuleCategory.SKILL }) { rule -> CheckRule(rule, rule.id in skills, skills.size < maxSkills || rule.id in skills) { skills = skills.toggle(rule.id) } }
+                item { OutlinedTextField(name, { name = it }, label = { Text("Nom du personnage") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
+                item { Text("Archétype de ${selectedClass?.name ?: "la classe"}", style = MaterialTheme.typography.titleLarge) }
+                item { SelectableBaseClass(selectedClass, archetypeId == null) { archetypeId = null } }
+                val compatibleArchetypes = rules.filter { it.category == RuleCategory.ARCHETYPE && it.effects["classId"] == classId }.sortedBy { it.name }
+                if (compatibleArchetypes.isEmpty()) item { Text("Aucun archétype relié à cette classe dans le pack. La classe de base reste sélectionnée.") }
+                items(compatibleArchetypes, key = { it.id }) { rule -> SelectableRule(rule, archetypeId == rule.id) { archetypeId = rule.id } }
             }
             6 -> {
-                item { Text("Choisissez jusqu'à $maxFeats don(s). Seuls les dons dont les prérequis sont satisfaits sont activés.") }
-                items(rules.filter { it.category == RuleCategory.FEAT }) { rule ->
-                    val eligible = PathfinderRulesEngine.isEligible(rule, draft)
-                    CheckRule(rule, rule.id in feats, eligible && (feats.size < maxFeats || rule.id in feats), if (eligible) "" else PathfinderRulesEngine.unmetPrerequisites(rule, draft).joinToString()) { feats = feats.toggle(rule.id) }
+                item {
+                    SectionCard("Premier dé de vie (d$hitDie)") {
+                        Text("Lancez 1d$hitDie. Ce résultat remplace le maximum du dé de vie au niveau 1 ; le modificateur de Constitution est ajouté une seule fois.")
+                        Button(onClick = { firstHitDieRoll = kotlin.random.Random.nextInt(1, hitDie + 1) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Casino, null); Spacer(Modifier.width(8.dp)); Text("Lancer 1d$hitDie") }
+                        Text(firstHitDieRoll?.let { "Résultat : $it" } ?: "Aucun résultat enregistré.", style = MaterialTheme.typography.titleMedium)
+                        selectedClass?.let { RuleSourceButton(it) }
+                    }
                 }
             }
             7 -> {
-                val availableSpellIds = PathfinderRulesEngine.availableSpellIds(rules, selectedClass)
-                val available = rules.filter { it.id in availableSpellIds }
-                if (available.isEmpty()) item { EmptyState("Pas de sorts", "Cette classe ne lance pas de sorts au niveau 1 dans le pack actuel.") }
-                items(available) { rule -> CheckRule(rule, rule.id in spells, true) { spells = spells.toggle(rule.id) } }
+                item { Text("Choisissez jusqu'à $maxSkills compétence(s) à 1 rang.") }
+                val skillRules = rules.filter { it.category == RuleCategory.SKILL }.sortedWith(compareByDescending<RuleRecord> { it.id in creationClassSkillIds }.thenBy { it.name })
+                items(skillRules) { rule -> CheckRule(rule, rule.id in skills, skills.size < maxSkills || rule.id in skills, if (rule.id in creationClassSkillIds) "Compétence de classe : bonus de +3 dès le premier rang." else "Compétence hors classe.") { skills = skills.toggle(rule.id) } }
             }
-            8 -> items(rules.filter { it.category in setOf(RuleCategory.EQUIPMENT, RuleCategory.WEAPON, RuleCategory.ARMOR) }) { rule -> CheckRule(rule, rule.id in equipment, true) { equipment = equipment.toggle(rule.id) } }
-            9 -> item {
+            8 -> {
+                item { Text("Choisissez exactement ${creationRequirements.featChoices} don(s). Seuls les dons dont les prérequis sont satisfaits sont activés.") }
+                items(rules.filter { it.category == RuleCategory.FEAT }) { rule ->
+                    val eligible = rule.id in creationRequirements.eligibleFeatIds
+                    CheckRule(rule, rule.id in feats, eligible && (feats.size < creationRequirements.featChoices || rule.id in feats), if (eligible) "" else PathfinderRulesEngine.unmetPrerequisites(rule, draft).joinToString()) { feats = feats.toggle(rule.id) }
+                }
+            }
+            9 -> {
+                val available = rules.filter { it.id in creationRequirements.eligibleSpellIds }
+                if (creationRequirements.spellChoices == 0) item { EmptyState("Pas de sorts requis", "Cette classe ne demande aucun choix de sort au niveau 1 dans le pack actuel.") }
+                else item { Text("Choisissez exactement ${creationRequirements.spellChoices} sort(s).") }
+                if (creationRequirements.spellChoices > 0 && available.isEmpty()) item { EmptyState("Sorts requis introuvables", "Le pack actif demande des sorts mais ne fournit aucune option éligible.") }
+                items(available) { rule -> CheckRule(rule, rule.id in spells, spells.size < creationRequirements.spellChoices || rule.id in spells) { spells = spells.toggle(rule.id) } }
+            }
+            10 -> {
+                if (creationRequirements.otherChoiceGroups.isEmpty()) item { EmptyState("Aucun autre choix requis", "Le pack actif ne déclare pas d'autre choix structurel obligatoire au niveau 1.") }
+                creationRequirements.otherChoiceGroups.forEach { group ->
+                    item { Text("${group.sourceRuleName} : choisissez exactement ${group.requiredCount} option(s).", style = MaterialTheme.typography.titleMedium) }
+                    val groupRules = rules.filter { it.id in group.eligibleRuleIds }
+                    if (group.requiredCount > 0 && groupRules.isEmpty()) item { EmptyState("Options requises introuvables", "${group.sourceRuleName} demande un choix, mais aucune option éligible n'est disponible.") }
+                    items(groupRules, key = { "${group.sourceRuleId}:${it.id}" }) { rule ->
+                        val selectedInGroup = otherChoices.count { it in group.eligibleRuleIds }
+                        val enabled = rule.id in otherChoices || (selectedInGroup < group.requiredCount && otherChoices.size < creationRequirements.otherChoiceCount)
+                        CheckRule(rule, rule.id in otherChoices, enabled) { otherChoices = otherChoices.toggle(rule.id) }
+                    }
+                }
+            }
+            11 -> items(rules.filter { it.category in setOf(RuleCategory.EQUIPMENT, RuleCategory.WEAPON, RuleCategory.ARMOR) }) { rule -> CheckRule(rule, rule.id in equipment, true) { equipment = equipment.toggle(rule.id) } }
+            12 -> item {
                 SectionCard("Résumé") {
-                    Text("$name • ${races.firstOrNull { it.id == raceId }?.name} • ${selectedClass?.name}")
-                    Text("PV ${draft.derived.maxHp} • CA ${draft.derived.armorClass} • Initiative ${draft.derived.initiative.signed()}")
-                    Text("Compétences : ${skills.size} • Dons : ${feats.size} • Sorts : ${spells.size} • Objets : ${equipment.size}")
-                    Text("Les valeurs sont calculées par le moteur local et pourront être ajustées avec des packs de règles plus complets.")
+                    Text("$name • ${selectedRace?.name} • ${selectedClass?.name}")
+                    Text("Premier d$hitDie : ${firstHitDieRoll ?: "non lancé"} • PV ${draft.derived.maxHp} • CA ${draft.derived.armorClass} • Initiative ${draft.derived.initiative.signed()}")
+                    Text("Compétences : ${skills.size} • Dons : ${feats.size}/${creationRequirements.featChoices} • Sorts : ${spells.size}/${creationRequirements.spellChoices} • Autres choix : ${otherChoices.size}/${creationRequirements.otherChoiceCount} • Objets : ${equipment.size}")
+                    if (classRecommendations.firstOrNull { it.ruleId == classId }?.requiresManualReview == true || raceRecommendations.firstOrNull { it.ruleId == raceId }?.requiresManualReview == true) Text("Certaines affinités demandent une vérification manuelle de la source.", color = MaterialTheme.colorScheme.error)
+                    Text("Les valeurs sont calculées par le moteur local à partir du pack actif.")
                 }
             }
         }
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    }
+        Surface(Modifier.align(Alignment.BottomCenter).padding(padding).padding(horizontal = 16.dp, vertical = 8.dp), tonalElevation = 6.dp, shadowElevation = 6.dp, shape = MaterialTheme.shapes.large) {
+            Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { step-- }, enabled = step > 0, modifier = Modifier.weight(1f)) { Text("Précédent") }
-                val selectedFeatRules = rules.filter { it.id in feats }
-                val selectedSpellRules = rules.filter { it.id in spells }
-                val availableSpellIds = PathfinderRulesEngine.availableSpellIds(rules, selectedClass)
-                val finalValid = skills.size <= maxSkills && feats.size <= maxFeats && selectedFeatRules.all { PathfinderRulesEngine.isEligible(it, draft) } && selectedSpellRules.all { it.id in availableSpellIds }
-                val valid = when (step) { 0 -> name.isNotBlank(); 1 -> raceId.isNotBlank(); 2 -> classId.isNotBlank(); steps.lastIndex -> finalValid; else -> true }
-                Button(
-                    onClick = {
-                        if (step < steps.lastIndex) step++ else {
-                            viewModel.createCharacter(name, raceId, classId, archetypeId, scores, skills, feats, spells, rules.filter { it.id in equipment }, onDone)
-                        }
-                    }, enabled = valid, modifier = Modifier.weight(1f),
-                ) { Text(if (step == steps.lastIndex) "Créer" else "Suivant") }
+                Button(onClick = proceed, enabled = valid, modifier = Modifier.weight(1f)) { Text(if (step == steps.lastIndex) "Créer" else "Confirmer") }
             }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationCard(recommendation: PathfinderRulesEngine.FitRecommendation, rule: RuleRecord?) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(recommendation.ruleName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                AssistChip(
+                    onClick = {},
+                    label = { Text(if (recommendation.requiresManualReview) "À vérifier" else "Affinité ${recommendation.score.signed()}") },
+                    enabled = false,
+                )
+            }
+            recommendation.reasons.forEach { reason ->
+                val label = when (reason.type) {
+                    PathfinderRulesEngine.FitReasonType.REINFORCES -> "Renforce"
+                    PathfinderRulesEngine.FitReasonType.MITIGATES -> "Compense"
+                    PathfinderRulesEngine.FitReasonType.TRADEOFF -> "Compromis"
+                    PathfinderRulesEngine.FitReasonType.MANUAL_REVIEW -> "Vérification manuelle"
+                }
+                Text("• $label — ${reason.explanation}")
+            }
+            rule?.let { RuleSourceButton(it) }
         }
     }
 }
@@ -174,7 +288,18 @@ fun CharacterCreationScreen(viewModel: AppViewModel, padding: PaddingValues, onD
 @Composable
 private fun SelectableRule(rule: RuleRecord, selected: Boolean, onClick: () -> Unit) {
     Card(onClick = onClick, colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) { Text(rule.name, style = MaterialTheme.typography.titleMedium); if (selected) Text("Sélectionné", color = MaterialTheme.colorScheme.primary); Text(rule.description); RuleSourceButton(rule) }
+        Column(Modifier.padding(16.dp)) { Text(rule.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis); if (selected) Text("Sélectionné", color = MaterialTheme.colorScheme.primary); Text(rule.description, maxLines = 3, overflow = TextOverflow.Ellipsis); RuleSourceButton(rule) }
+    }
+}
+
+@Composable
+private fun SelectableBaseClass(rule: RuleRecord?, selected: Boolean, onClick: () -> Unit) {
+    Card(onClick = onClick, colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Classe de base${rule?.name?.let { " — $it" }.orEmpty()}", style = MaterialTheme.typography.titleMedium)
+            Text("Ne pas appliquer d’archétype.")
+            if (selected) Text("Sélectionnée", color = MaterialTheme.colorScheme.primary)
+        }
     }
 }
 
@@ -184,7 +309,7 @@ private fun CheckRule(rule: RuleRecord, checked: Boolean, enabled: Boolean, reas
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked, { onClick() }, enabled = enabled)
-                Column(Modifier.weight(1f)) { Text(rule.name, style = MaterialTheme.typography.titleMedium); Text(rule.description); if (reason.isNotBlank()) Text("Prérequis : $reason", color = MaterialTheme.colorScheme.error) }
+                Column(Modifier.weight(1f)) { Text(rule.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(rule.description, maxLines = 3, overflow = TextOverflow.Ellipsis); if (reason.isNotBlank()) Text("Prérequis : $reason", color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
             RuleSourceButton(rule)
         }
